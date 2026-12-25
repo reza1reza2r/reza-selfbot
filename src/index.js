@@ -142,8 +142,27 @@ async function main() {
 main().catch((err) => {
   const message = (err && err.message) || String(err);
   logger.error('راه‌اندازی ناموفق بود:', message);
-  if (/session/i.test(message)) {
-    logger.error('اگر STRING_SESSION خراب است، دوباره `npm run login` را اجرا کن.');
+  if (/session|AUTH_KEY_DUPLICATED|AUTH_KEY_UNREGISTERED|SESSION_REVOKED|SESSION_EXPIRED/i.test(message)) {
+    logger.error('STRING_SESSION باطل/تکراری شده است؛ رابط /login فعال می‌شود تا نشست جدید بسازی.');
+    try {
+      if (client) {
+        client.destroy().catch(() => {});
+        client = null;
+      }
+    } catch {
+      // ignore
+    }
+    setupState.active = true;
+    setupState.warning = /AUTH_KEY_DUPLICATED/i.test(message)
+      ? 'نشست قبلی به‌خاطر اتصال هم‌زمان دو کانتینر (AUTH_KEY_DUPLICATED) باطل شد. یک بار دیگر وارد شو و STRING_SESSION جدید را در Railway Variables بگذار.'
+      : 'STRING_SESSION قبلی نامعتبر یا منقضی شده است. یک بار دیگر وارد شو و STRING_SESSION جدید را در Railway Variables بگذار.';
+    ensureHttpServer(() => ({
+      connected: false,
+      setupMode: true,
+      uptimeSeconds: Math.floor(process.uptime()),
+    }));
+    logger.info(`رابط وب راه‌اندازی فعال است: http://0.0.0.0:${config.port}/login (و /)`);
+    return;
   }
   process.exit(1);
 });
