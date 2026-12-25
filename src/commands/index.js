@@ -15,6 +15,7 @@ const muteallCommand = require('./muteall');
 const saveCommand = require('./save');
 const autoreplyModule = require('./autoreply');
 const cleandeletedCommand = require('./cleandeleted');
+const watchModule = require('./watch');
 
 const allCommands = [
   helpCommand,
@@ -26,6 +27,7 @@ const allCommands = [
   muteallCommand,
   saveCommand,
   autoreplyModule.command,
+  ...watchModule.commands,
 ];
 
 function registerCommands(client, config, { ownerId } = {}) {
@@ -119,6 +121,9 @@ function registerCommands(client, config, { ownerId } = {}) {
 
   // 1b) Optional human-DM auto-reply listener (starts OFF until `.autoreply on`)
   autoreplyModule.registerAutoReplyListener(client, ownerId);
+
+  // 1c) Real-time online-status watcher (`.watch @user [@target]`)
+  watchModule.registerWatchListener(client);
 
   // 2) Bulletproof Saved Messages poller (GramJS sometimes misses self-sent updates in Saved Messages)
   let lastSavedId = 0;

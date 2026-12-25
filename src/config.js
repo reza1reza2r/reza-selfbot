@@ -4,7 +4,7 @@ require('dotenv').config();
 
 const DEFAULTS = Object.freeze({
   CMD_PREFIX: '.',
-  ACTION_DELAY_MS: 1200,
+  ACTION_DELAY_MS: 450,
   PORT: 3000,
   ENABLE_HEALTH_SERVER: true,
   MAX_FLOOD_WAIT_SECONDS: 300,
