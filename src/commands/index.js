@@ -13,6 +13,7 @@ const cleanbotsModule = require('./cleanbots');
 const leavechannelsCommand = require('./leavechannels');
 const muteallCommand = require('./muteall');
 const saveCommand = require('./save');
+const autoreplyModule = require('./autoreply');
 
 const allCommands = [
   helpCommand,
@@ -22,6 +23,7 @@ const allCommands = [
   leavechannelsCommand,
   muteallCommand,
   saveCommand,
+  autoreplyModule.command,
 ];
 
 function registerCommands(client, config, { ownerId } = {}) {
@@ -112,6 +114,9 @@ function registerCommands(client, config, { ownerId } = {}) {
 
   // 1) Real-time update handler
   client.addEventHandler(handler, new NewMessage({}));
+
+  // 1b) Optional human-DM auto-reply listener (starts OFF until `.autoreply on`)
+  autoreplyModule.registerAutoReplyListener(client, ownerId);
 
   // 2) Bulletproof Saved Messages poller (GramJS sometimes misses self-sent updates in Saved Messages)
   let lastSavedId = 0;

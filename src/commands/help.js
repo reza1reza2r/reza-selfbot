@@ -19,6 +19,7 @@ module.exports = {
       `<code>${p}leavechannels [dry|run]</code> — ترک کانال‌های غیرسنجاق و غیرمالک (پیش‌فرض: dry)`,
       `<code>${p}muteall [bots|channels|dry]</code> — بی‌صدا کردن دائمیِ ربات‌ها یا کانال‌ها`,
       `<code>${p}save</code> — با ریپلای روی یک پیام/مدیا، کپی آن را در Saved Messages ذخیره می‌کند`,
+      `<code>${p}autoreply [on متن|off|cooldown دقیقه]</code> — منشی خودکار برای پیام‌های شخصی (پی‌وی)`,
       '',
       '<b>مثال‌ها:</b>',
       `<code>${p}cleanbots dry</code>`,
