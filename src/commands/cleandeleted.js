@@ -46,14 +46,13 @@ const cleandeletedCommand = {
     const targets = limit ? matched.slice(0, Math.floor(limit)) : matched;
 
     if (targets.length === 0) {
-      await editStatus(ctx.client, status, '✅ هیچ چت <b>Deleted Account</b> غیرپین‌شده‌ای پیدا نشد.');
+      await editStatus(status, '✅ هیچ چت <b>Deleted Account</b> غیرپین‌شده‌ای پیدا نشد.');
       return;
     }
 
     if (mode === 'dry') {
       const sample = sampleList(targets, 15);
       await editStatus(
-        ctx.client,
         status,
         `🔍 <b>پیش‌نمایش پاک‌سازی Deleted Account</b>\n` +
           `تعداد پیدا‌شده: <b>${matched.length}</b> چت (غیرپین)\n\n` +
@@ -64,7 +63,7 @@ const cleandeletedCommand = {
       return;
     }
 
-    await editStatus(ctx.client, status, `🧹 شروع حذف <b>${targets.length}</b> چت Deleted Account...`);
+    await editStatus(status, `🧹 شروع حذف <b>${targets.length}</b> چت Deleted Account...`);
 
     const summary = await runBatch({
       items: targets,
@@ -76,7 +75,6 @@ const cleandeletedCommand = {
       onProgress: async (done, total, okCount, failCount) => {
         if (done % 10 === 0 || done === total) {
           await editStatus(
-            ctx.client,
             status,
             `🧹 حذف Deleted Account: <b>${done}/${total}</b>\nموفق: ${okCount} | خطا: ${failCount}`,
           );
@@ -96,7 +94,6 @@ const cleandeletedCommand = {
 
     logger.info(`cleandeleted تمام شد: ${summary.ok}/${summary.total} موفق، ${summary.fail} خطا.`);
     await editStatus(
-      ctx.client,
       status,
       `✅ <b>پاک‌سازی Deleted Account تمام شد!</b>\n` +
         `حذف‌شده: <b>${summary.ok}</b> از <b>${summary.total}</b>\n` +

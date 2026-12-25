@@ -37,7 +37,7 @@ function withTimeout(promise, ms, label) {
  * Fetch dialogs gently with caching, hard timeout + FloodWait protection.
  * Uses 100/folder by default so it finishes in ~1s and never hangs on FLOOD_WAIT.
  */
-async function fetchAllDialogs(client, { forceRefresh = false, maxPerFolder = 100 } = {}) {
+async function fetchAllDialogs(client, { forceRefresh = false, maxPerFolder = 250 } = {}) {
   const now = Date.now();
   if (!forceRefresh && cachedDialogs && now - cachedAt < CACHE_TTL_MS) {
     return cachedDialogs;
