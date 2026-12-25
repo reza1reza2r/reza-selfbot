@@ -34,8 +34,8 @@ function registerCommands(client, config, { ownerId } = {}) {
       const message = event && event.message;
       if (!message || typeof message.message !== 'string' || message.message.length === 0) return;
 
-      const me = await client.getMe();
-      if (!isOwnerMessage(message, ownerId !== undefined ? ownerId : me && me.id)) return;
+      const meId = ownerId !== undefined ? ownerId : (await client.getMe()).id;
+      if (!isOwnerMessage(message, meId)) return;
 
       // Guard against duplicate event delivery for the same message.
       const dedupeKey = `${message.chatId || event.chatId || ''}:${message.id}`;
@@ -105,8 +105,51 @@ function registerCommands(client, config, { ownerId } = {}) {
     }
   }
 
+  // 1) Real-time update handler
   client.addEventHandler(handler, new NewMessage({}));
-  return { handler, commands: registry };
+
+  // 2) Bulletproof Saved Messages poller (GramJS sometimes misses self-sent updates in Saved Messages)
+  let lastSavedId = 0;
+  let pollInFlight = false;
+  (async () => {
+    try {
+      const initial = await client.getMessages('me', { limit: 1 });
+      if (initial && initial[0] && initial[0].id) {
+        lastSavedId = initial[0].id;
+      }
+      logger.info(`پایش Saved Messages فعال شد (شروع از پیام #${lastSavedId}).`);
+      await client.sendMessage('me', {
+        message: `✅ <b>reza-selfbot</b> وصل و آماده است!\nبرای تست بفرست: <code>${escapeHtml(config.cmdPrefix)}stats</code>`,
+        parseMode: 'html',
+        linkPreview: false,
+      });
+    } catch (err) {
+      logger.error('خطا در مقداردهی اولیه Saved Messages:', err && err.message ? err.message : err);
+    }
+  })();
+
+  const pollTimer = setInterval(async () => {
+    if (pollInFlight) return;
+    pollInFlight = true;
+    try {
+      const msgs = await client.getMessages('me', { limit: 5 });
+      if (!Array.isArray(msgs) || msgs.length === 0) return;
+      const fresh = msgs
+        .filter((m) => m && typeof m.id === 'number' && m.id > lastSavedId)
+        .sort((a, b) => a.id - b.id);
+      for (const m of fresh) {
+        lastSavedId = Math.max(lastSavedId, m.id);
+        await handler({ message: m, chatId: ownerId });
+      }
+    } catch (err) {
+      logger.error('خطا در پایش Saved Messages:', err && err.message ? err.message : err);
+    } finally {
+      pollInFlight = false;
+    }
+  }, 3000);
+  if (typeof pollTimer.unref === 'function') pollTimer.unref();
+
+  return { handler, commands: registry, pollTimer };
 }
 
 module.exports = { registerCommands };
