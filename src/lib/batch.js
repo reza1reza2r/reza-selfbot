@@ -3,6 +3,20 @@
 const { withFloodWait, sleep } = require('./flood');
 const { shortError } = require('./format');
 
+let cancelRequested = false;
+
+function requestCancel() {
+  cancelRequested = true;
+}
+
+function resetCancel() {
+  cancelRequested = false;
+}
+
+function isCancelled() {
+  return cancelRequested;
+}
+
 /**
  * Sequentially run an action over items with anti-flood pacing, per-item error
  * isolation and optional progress callbacks.
@@ -19,6 +33,7 @@ async function runBatch({
   onProgress,
   progressEvery = 10,
 }) {
+  resetCancel();
   const summary = {
     total: items.length,
     ok: 0,
@@ -29,6 +44,11 @@ async function runBatch({
   };
 
   for (let i = 0; i < items.length; i += 1) {
+    if (cancelRequested) {
+      summary.aborted = true;
+      summary.abortedReason = 'لغو توسط کاربر (.stop)';
+      break;
+    }
     try {
       await withFloodWait(() => onItem(items[i], i), {
         maxRetries: maxFloodRetries,
@@ -62,4 +82,4 @@ async function runBatch({
   return summary;
 }
 
-module.exports = { runBatch };
+module.exports = { runBatch, requestCancel, resetCancel, isCancelled };

@@ -14,6 +14,7 @@ module.exports = {
       `<code>${p}help</code> — همین راهنما`,
       `<code>${p}ping</code> — تست اتصال + آپ‌تایم + RAM`,
       `<code>${p}stats</code> — آمار زندهٔ گفتگوها`,
+      `<code>${p}stop</code> — لغو فوری عملیات گروهی در حال اجرا`,
       `<code>${p}cleanbots [dry|del|block] [limit]</code> — پاک‌سازی ربات‌های بدون تیک‌آبی (پیش‌فرض: dry)`,
       `<code>${p}cleanbots_unread &lt;min&gt; [dry|del|block] [limit]</code> — فقط ربات‌هایی با حداقل min پیام نخوانده`,
       `<code>${p}cleandeleted [dry|del] [limit]</code> — پاک‌سازی چت‌های Deleted Account (غیرپین)`,

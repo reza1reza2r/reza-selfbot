@@ -16,11 +16,13 @@ const saveCommand = require('./save');
 const autoreplyModule = require('./autoreply');
 const cleandeletedCommand = require('./cleandeleted');
 const watchModule = require('./watch');
+const stopCommand = require('./stop');
 
 const allCommands = [
   helpCommand,
   pingCommand,
   statsCommand,
+  stopCommand,
   ...cleanbotsModule.commands,
   cleandeletedCommand,
   leavechannelsCommand,
