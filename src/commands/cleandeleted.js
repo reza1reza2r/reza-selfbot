@@ -1,7 +1,7 @@
 'use strict';
 
 const { Api } = require('telegram');
-const { fetchAllDialogs, sampleList } = require('../lib/dialogs');
+const { fetchAllDialogs, sampleList, clearDialogsCache } = require('../lib/dialogs');
 const { editStatus } = require('../lib/ui');
 const { escapeHtml } = require('../lib/format');
 const { runBatch } = require('../lib/batch');
@@ -67,39 +67,50 @@ const cleandeletedCommand = {
 
     const summary = await runBatch({
       items: targets,
-      delayMs: ctx.config.actionDelayMs,
-      floodOptions: {
-        maxWaitSeconds: ctx.config.maxFloodWaitSeconds,
-        maxRetries: ctx.config.maxFloodRetries,
+      actionDelayMs: ctx.config.actionDelayMs,
+      maxFloodRetries: ctx.config.maxFloodRetries,
+      maxFloodWaitSeconds: ctx.config.maxFloodWaitSeconds,
+      onFlood: (seconds, attempt) => {
+        logger.warn(`FLOOD_WAIT ${seconds}s — انتظار ${attempt} (cleandeleted)`);
       },
-      onProgress: async (done, total, okCount, failCount) => {
-        if (done % 10 === 0 || done === total) {
-          await editStatus(
-            status,
-            `🧹 حذف Deleted Account: <b>${done}/${total}</b>\nموفق: ${okCount} | خطا: ${failCount}`,
-          );
-        }
-      },
-      action: async (dialog) => {
-        const peer = dialog.inputEntity || dialog.entity;
+      onItem: async (dialog) => {
+        const inputPeer = await ctx.client.getInputEntity(dialog.entity);
         await ctx.client.invoke(
           new Api.messages.DeleteHistory({
-            peer,
+            peer: inputPeer,
             maxId: 0,
             revoke: true,
+            justClear: false,
           }),
         );
       },
+      onProgress: async (done, partial) => {
+        await editStatus(
+          status,
+          `🧹 حذف Deleted Account: <b>${done}/${targets.length}</b>\nموفق: <code>${partial.ok}</code> — ناموفق: <code>${partial.failed}</code>`,
+        );
+      },
+      progressEvery: 10,
     });
 
-    logger.info(`cleandeleted تمام شد: ${summary.ok}/${summary.total} موفق، ${summary.fail} خطا.`);
-    await editStatus(
-      status,
-      `✅ <b>پاک‌سازی Deleted Account تمام شد!</b>\n` +
-        `حذف‌شده: <b>${summary.ok}</b> از <b>${summary.total}</b>\n` +
-        `خطا: ${summary.fail}` +
-        (summary.aborted ? `\n⚠️ متوقف شد: <code>${escapeHtml(summary.abortReason || 'flood_wait')}</code>` : ''),
-    );
+    if (summary.ok > 0) clearDialogsCache();
+
+    const lines = [
+      `✅ <b>پاک‌سازی Deleted Account تمام شد!</b>`,
+      `موفق: <code>${summary.ok}</code> — ناموفق: <code>${summary.failed}</code> — کل: <code>${summary.total}</code>`,
+    ];
+    if (summary.aborted) {
+      lines.push(`⏹ متوقف شد: <code>${escapeHtml(summary.abortedReason || '')}</code>`);
+    }
+    if (summary.errors.length > 0) {
+      lines.push('نمونهٔ خطاها:');
+      for (const error of summary.errors.slice(0, 3)) lines.push(`• <code>${escapeHtml(error)}</code>`);
+    }
+
+    logger.info(`cleandeleted تمام شد: ${summary.ok}/${summary.total} موفق، ${summary.failed} خطا.`);
+    const finalText = lines.join('\n');
+    const edited = await editStatus(status, finalText);
+    if (!edited) await ctx.reply(finalText);
   },
 };
 
