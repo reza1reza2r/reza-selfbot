@@ -66,12 +66,11 @@ const autoreplyCommand = {
 
   async run(ctx) {
     const p = ctx.config.cmdPrefix;
-    const raw = (ctx.raw || '').trim();
-    const parts = raw ? raw.split(/\s+/) : [];
-    const sub = (parts[0] || 'status').toLowerCase();
+    const args = Array.isArray(ctx.args) ? ctx.args : [];
+    const sub = (args[0] || 'status').toLowerCase();
 
     if (sub === 'on') {
-      const customText = raw.slice(parts[0].length).trim();
+      const customText = args.slice(1).join(' ').trim();
       if (customText) state.text = customText;
       state.enabled = true;
       await ctx.reply(
@@ -90,7 +89,7 @@ const autoreplyCommand = {
     }
 
     if (sub === 'cooldown') {
-      const minutes = Number(parts[1]);
+      const minutes = Number(args[1]);
       if (!Number.isFinite(minutes) || minutes < 1 || minutes > 1440) {
         await ctx.reply(`⚠️ عدد معتبر بین ۱ تا ۱۴۴۰ دقیقه وارد کن.\nمثال: <code>${p}autoreply cooldown 30</code>`);
         return;
