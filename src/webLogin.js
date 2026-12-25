@@ -284,7 +284,7 @@ function sendHtml(res, html, headOnly = false) {
     'Referrer-Policy': 'no-referrer',
     'X-Frame-Options': 'DENY',
     'Content-Security-Policy':
-      "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     'Content-Length': body.length,
   });
   res.end(headOnly ? undefined : body);
@@ -666,7 +666,7 @@ function renderLoginPage({ apiId = '', hasApiHash = false, hasSession = false, s
     showStep('3');
   }
 
-  el('form1').addEventListener('submit', function (ev) {
+  el('step1').addEventListener('submit', function (ev) {
     ev.preventDefault();
     if (state.busy) return;
     clearError();
@@ -691,7 +691,7 @@ function renderLoginPage({ apiId = '', hasApiHash = false, hasSession = false, s
     });
   });
 
-  el('form2').addEventListener('submit', function (ev) {
+  el('step2').addEventListener('submit', function (ev) {
     ev.preventDefault();
     if (state.busy) return;
     clearError();
@@ -715,7 +715,7 @@ function renderLoginPage({ apiId = '', hasApiHash = false, hasSession = false, s
     });
   });
 
-  el('form2b').addEventListener('submit', function (ev) {
+  el('step2b').addEventListener('submit', function (ev) {
     ev.preventDefault();
     if (state.busy) return;
     clearError();
