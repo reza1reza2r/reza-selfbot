@@ -1,13 +1,14 @@
 'use strict';
 
-const { Api } = require('telegram');
 const { escapeHtml } = require('../lib/format');
 const logger = require('../logger');
 
-// Map<userIdStr, { id: string, label: string, username: string, target: string, lastState: 'online'|'offline'|'unknown', lastAlertAt: number }>
+// Map<userIdStr, { id: string, label: string, username: string, target: string, targetLabel: string, lastState: 'online'|'offline'|'unknown', lastAlertAt: number }>
 const watched = new Map();
 const ALERT_COOLDOWN_MS = 2 * 60 * 1000;
+const POLL_INTERVAL_MS = 15 * 1000;
 let defaultTarget = 'me';
+let pollTimer = null;
 
 function normalizeTarget(raw) {
   if (!raw) return 'me';
@@ -42,38 +43,76 @@ function isOnlineStatus(status) {
   return status.className === 'UserStatusOnline';
 }
 
+async function handleStatusTransition(client, entry, onlineNow, source) {
+  const prev = entry.lastState;
+  entry.lastState = onlineNow ? 'online' : 'offline';
+
+  if (!onlineNow || prev === 'online') return;
+  const now = Date.now();
+  if (now - entry.lastAlertAt < ALERT_COOLDOWN_MS) return;
+  entry.lastAlertAt = now;
+
+  const dest = entry.target || defaultTarget || 'me';
+  const text =
+    `🟢 <b>${escapeHtml(entry.label)}</b> همین الان <b>آنلاین</b> شد!\n` +
+    `🕒 ساعت: <code>${escapeHtml(formatNowTehran())}</code>`;
+
+  try {
+    await client.sendMessage(dest, {
+      message: text,
+      parseMode: 'html',
+      linkPreview: false,
+    });
+    logger.info(`گزارش آنلاین شدن ${entry.label} (${source}) به ${dest} ارسال شد.`);
+  } catch (err) {
+    logger.warn(`خطا در ارسال هشدار آنلاین شدن به ${dest}:`, (err && err.message) || err);
+    // Fallback notification to Saved Messages so the user sees why target failed
+    if (dest !== 'me') {
+      try {
+        await client.sendMessage('me', {
+          message:
+            `${text}\n\n⚠️ <i>ارسال به مقصد</i> <code>${escapeHtml(dest)}</code> <i>ناموفق بود:</i> ` +
+            `<code>${escapeHtml((err && err.message) || err)}</code>`,
+          parseMode: 'html',
+          linkPreview: false,
+        });
+      } catch {
+        // ignore fallback failure
+      }
+    }
+  }
+}
+
 function registerWatchListener(client) {
+  // 1) Real-time update listener
   client.addEventHandler(async (update) => {
     try {
       if (!update || update.className !== 'UpdateUserStatus') return;
-      const userId = String(update.userId);
-      const entry = watched.get(userId);
+      const entry = watched.get(String(update.userId));
       if (!entry) return;
-
-      const onlineNow = isOnlineStatus(update.status);
-      const prev = entry.lastState;
-      entry.lastState = onlineNow ? 'online' : 'offline';
-
-      if (!onlineNow || prev === 'online') return;
-      const now = Date.now();
-      if (now - entry.lastAlertAt < ALERT_COOLDOWN_MS) return;
-      entry.lastAlertAt = now;
-
-      const dest = entry.target || defaultTarget || 'me';
-      const text =
-        `🟢 <b>${escapeHtml(entry.label)}</b> همین الان <b>آنلاین</b> شد!\n` +
-        `🕒 ساعت: <code>${escapeHtml(formatNowTehran())}</code>`;
-
-      await client.sendMessage(dest, {
-        message: text,
-        parseMode: 'html',
-        linkPreview: false,
-      });
-      logger.info(`گزارش آنلاین شدن ${entry.label} به ${dest} ارسال شد.`);
+      await handleStatusTransition(client, entry, isOnlineStatus(update.status), 'push');
     } catch (err) {
-      logger.warn('خطا در ارسال هشدار آنلاین شدن:', (err && err.message) || err);
+      logger.warn('خطا در UpdateUserStatus:', (err && err.message) || err);
     }
   });
+
+  // 2) Gentle 15s polling fallback (GramJS often skips UpdateUserStatus for non-open chats)
+  if (!pollTimer) {
+    pollTimer = setInterval(async () => {
+      if (watched.size === 0) return;
+      for (const entry of watched.values()) {
+        try {
+          const fresh = await client.getEntity(entry.username ? `@${entry.username}` : entry.id);
+          if (fresh && fresh.status) {
+            await handleStatusTransition(client, entry, isOnlineStatus(fresh.status), 'poll');
+          }
+        } catch (err) {
+          logger.warn(`خطا در بررسی وضعیت ${entry.label}:`, (err && err.message) || err);
+        }
+      }
+    }, POLL_INTERVAL_MS);
+    if (typeof pollTimer.unref === 'function') pollTimer.unref();
+  }
 }
 
 const watchCommand = {
@@ -98,7 +137,23 @@ const watchCommand = {
       return;
     }
 
-    const dest = args[1] ? normalizeTarget(args[1]) : defaultTarget;
+    const destRaw = args[1] ? normalizeTarget(args[1]) : defaultTarget;
+    let dest = destRaw;
+    let destLabel = destRaw === 'me' ? 'Saved Messages' : destRaw;
+
+    if (destRaw !== 'me') {
+      try {
+        const destEntity = await ctx.client.getEntity(destRaw);
+        destLabel = userLabel(destEntity, destRaw);
+        dest = destEntity.id ? destEntity : destRaw;
+      } catch (err) {
+        await ctx.reply(
+          `⚠️ مقصد <code>${escapeHtml(destRaw)}</code> پیدا نشد؛ لطفاً آیدی دقیق را چک کن.\n` +
+            `خطا: <code>${escapeHtml((err && err.message) || err)}</code>`,
+        );
+        return;
+      }
+    }
 
     let entity;
     try {
@@ -127,20 +182,20 @@ const watchCommand = {
       label,
       username: entity.username || '',
       target: dest,
+      targetLabel: destLabel,
       lastState: currentOnline ? 'online' : 'offline',
       lastAlertAt: 0,
     });
 
-    const destText = dest === 'me' ? 'Saved Messages' : `<code>${escapeHtml(dest)}</code>`;
     const privacyNote = privacyHidden
-      ? `\n\n⚠️ <b>توجه:</b> وضعیت آخرین بازدید این کاربر مخفی است؛ اگر تلگرام رویداد دقیق آنلاین شدنش را نفرستد، ممکن است هشداری نیاید.`
+      ? `\n\n⚠️ <b>توجه:</b> وضعیت آخرین بازدید این کاربر مخفی است (recently/hidden)؛ تلگرام ممکن است رویداد دقیق آنلاین شدنش را نفرستد.`
       : '';
 
     await ctx.reply(
-      `👁 پایش آنلاین شدن فعال شد!\n` +
+      `👁 پایش آنلاین شدن فعال شد! (هر ۱۵ ثانیه + لحظه‌ای)\n` +
         `کاربر: <b>${escapeHtml(label)}</b>\n` +
         `وضعیت فعلی: ${currentOnline ? '🟢 آنلاین' : '⚪️ آفلاین/نامشخص'}\n` +
-        `مقصد هشدار: ${destText}` +
+        `مقصد هشدار: <b>${escapeHtml(destLabel)}</b>` +
         privacyNote,
     );
   },
@@ -204,7 +259,7 @@ const watchlistCommand = {
     const lines = ['👁 <b>لیست پایش آنلاین شدن:</b>'];
     let i = 1;
     for (const entry of watched.values()) {
-      const destText = entry.target === 'me' ? 'Saved Messages' : entry.target;
+      const destText = entry.targetLabel || (entry.target === 'me' ? 'Saved Messages' : String(entry.target));
       const statusEmoji = entry.lastState === 'online' ? '🟢' : '⚪️';
       lines.push(`${i}. ${statusEmoji} <b>${escapeHtml(entry.label)}</b> → <code>${escapeHtml(destText)}</code>`);
       i += 1;

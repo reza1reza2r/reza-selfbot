@@ -25,12 +25,15 @@ const cleandeletedCommand = {
     const p = ctx.config.cmdPrefix;
     const args = Array.isArray(ctx.args) ? ctx.args : [];
     const mode = (args[0] || 'dry').toLowerCase();
-    const limit = args[1] !== undefined ? Number(args[1]) : null;
+    const arg2 = args[1] !== undefined ? String(args[1]).toLowerCase() : null;
+    const scanAll = arg2 === 'all' || mode === 'all';
+    const effectiveMode = mode === 'all' ? 'del' : mode;
+    const limit = arg2 && arg2 !== 'all' ? Number(arg2) : null;
 
-    if (!['dry', 'del'].includes(mode)) {
+    if (!['dry', 'del'].includes(effectiveMode)) {
       await ctx.reply(
         `⚠️ حالت نامعتبر.\n` +
-          `مثال: <code>${p}cleandeleted dry</code> یا <code>${p}cleandeleted del</code> یا <code>${p}cleandeleted del 50</code>`,
+          `مثال: <code>${p}cleandeleted dry</code> یا <code>${p}cleandeleted del</code> یا <code>${p}cleandeleted del all</code> یا <code>${p}cleandeleted del 50</code>`,
       );
       return;
     }
@@ -40,8 +43,15 @@ const cleandeletedCommand = {
       return;
     }
 
-    const status = await ctx.reply('⏳ در حال پیدا کردن چت‌های Deleted Account...');
-    const dialogs = await fetchAllDialogs(ctx.client);
+    const status = await ctx.reply(
+      scanAll
+        ? '⏳ در حال اسکن کامل همهٔ گفتگوها برای Deleted Account...'
+        : '⏳ در حال پیدا کردن چت‌های Deleted Account...',
+    );
+    const dialogs = await fetchAllDialogs(ctx.client, {
+      forceRefresh: scanAll,
+      maxPerFolder: scanAll ? 1000 : 250,
+    });
     const matched = dialogs.filter(isDeletedAccountDialog);
     const targets = limit ? matched.slice(0, Math.floor(limit)) : matched;
 
@@ -50,14 +60,14 @@ const cleandeletedCommand = {
       return;
     }
 
-    if (mode === 'dry') {
+    if (effectiveMode === 'dry') {
       const sample = sampleList(targets, 15);
       await editStatus(
         status,
         `🔍 <b>پیش‌نمایش پاک‌سازی Deleted Account</b>\n` +
           `تعداد پیدا‌شده: <b>${matched.length}</b> چت (غیرپین)\n\n` +
           `${sample}\n\n` +
-          `برای حذف همه بفرست: <code>${p}cleandeleted del</code>\n` +
+          `برای حذف همه بفرست: <code>${p}cleandeleted del all</code>\n` +
           `برای حذف دسته‌ای: <code>${p}cleandeleted del 50</code>`,
       );
       return;
