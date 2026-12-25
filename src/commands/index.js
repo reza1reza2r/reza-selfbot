@@ -59,6 +59,7 @@ function registerCommands(client, config, { ownerId } = {}) {
         });
 
       const command = registry.get(parsed.name);
+      logger.info(`دستور دریافت شد: ${config.cmdPrefix}${parsed.name}`);
       if (!command) {
         await reply(
           `❓ دستور ناشناخته: <code>${escapeHtml(config.cmdPrefix + parsed.name)}</code>\n` +
@@ -104,7 +105,7 @@ function registerCommands(client, config, { ownerId } = {}) {
     }
   }
 
-  client.addEventHandler(handler, new NewMessage({ incoming: false }));
+  client.addEventHandler(handler, new NewMessage({}));
   return { handler, commands: registry };
 }
 
