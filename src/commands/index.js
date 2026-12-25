@@ -35,10 +35,11 @@ function registerCommands(client, config, { ownerId } = {}) {
       if (!message || typeof message.message !== 'string' || message.message.length === 0) return;
 
       const meId = ownerId !== undefined ? ownerId : (await client.getMe()).id;
-      if (!isOwnerMessage(message, meId)) return;
+      const fromSavedPoll = Boolean(event && event.fromSavedPoll);
+      if (!fromSavedPoll && !isOwnerMessage(message, meId)) return;
 
       // Guard against duplicate event delivery for the same message.
-      const dedupeKey = `${message.chatId || event.chatId || ''}:${message.id}`;
+      const dedupeKey = `msg:${message.id}`;
       if (recentMessageIds.has(dedupeKey)) return;
       recentMessageIds.add(dedupeKey);
       if (recentMessageIds.size > 500) {
@@ -48,7 +49,11 @@ function registerCommands(client, config, { ownerId } = {}) {
       const parsed = parseCommand(message.message, config.cmdPrefix);
       if (!parsed) return;
 
-      const chatId = event.chatId !== undefined ? event.chatId : message.chatId;
+      const chatId = fromSavedPoll
+        ? 'me'
+        : event.chatId !== undefined
+          ? event.chatId
+          : message.chatId;
       const reply = (text, extra = {}) =>
         client.sendMessage(chatId, {
           message: text,
@@ -139,7 +144,7 @@ function registerCommands(client, config, { ownerId } = {}) {
         .sort((a, b) => a.id - b.id);
       for (const m of fresh) {
         lastSavedId = Math.max(lastSavedId, m.id);
-        await handler({ message: m, chatId: ownerId });
+        await handler({ message: m, chatId: 'me', fromSavedPoll: true });
       }
     } catch (err) {
       logger.error('خطا در پایش Saved Messages:', err && err.message ? err.message : err);
