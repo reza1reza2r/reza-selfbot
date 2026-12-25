@@ -17,11 +17,27 @@ function clearDialogsCache() {
   cachedAt = 0;
 }
 
+function withTimeout(promise, ms, label) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`${label} بیش از ${Math.round(ms / 1000)} ثانیه طول کشید (احتمالاً محدودیت FLOOD تلگرام).`)), ms);
+    promise.then(
+      (v) => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(t);
+        reject(e);
+      },
+    );
+  });
+}
+
 /**
- * Fetch dialogs gently with caching + FloodWait protection.
- * Avoids hitting Telegram's GetDialogs FLOOD limit when running multiple commands.
+ * Fetch dialogs gently with caching, hard timeout + FloodWait protection.
+ * Uses 100/folder by default so it finishes in ~1s and never hangs on FLOOD_WAIT.
  */
-async function fetchAllDialogs(client, { forceRefresh = false, maxPerFolder = 400 } = {}) {
+async function fetchAllDialogs(client, { forceRefresh = false, maxPerFolder = 100 } = {}) {
   const now = Date.now();
   if (!forceRefresh && cachedDialogs && now - cachedAt < CACHE_TTL_MS) {
     return cachedDialogs;
@@ -33,10 +49,14 @@ async function fetchAllDialogs(client, { forceRefresh = false, maxPerFolder = 40
   for (const folder of folders) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const dialogs = await client.getDialogs({
-          folder,
-          limit: maxPerFolder,
-        });
+        const dialogs = await withTimeout(
+          client.getDialogs({
+            folder,
+            limit: maxPerFolder,
+          }),
+          15000,
+          `خواندن گفتگوها (پوشه ${folder})`,
+        );
         for (const dialog of dialogs || []) {
           if (!dialog || !dialog.entity) continue;
           const key = String(dialog.id !== undefined ? dialog.id : dialog.entity.id);
