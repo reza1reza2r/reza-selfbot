@@ -4,34 +4,38 @@ const { loadConfig, validateConfig } = require('./config');
 const { createClient } = require('./client');
 const { registerCommands } = require('./commands');
 const { startHealthServer } = require('./health');
+const { createWebLogin, isSessionFormatValid } = require('./webLogin');
 const { formatDuration } = require('./lib/format');
 const logger = require('./logger');
 
 async function main() {
   const config = loadConfig();
   const problems = validateConfig(config);
+  const sessionOk = isSessionFormatValid(config.stringSession);
+  const setupMode = problems.length > 0 || !sessionOk;
 
-  if (problems.length > 0) {
-    console.error('\n⛔️ تنظیمات ناقص است:');
-    for (const problem of problems) console.error('   • ' + problem);
-    console.error('\nفایل .env.example را به .env کپی کن و مقادیر را کامل کن.\n');
-    process.exit(1);
-  }
-
-  const client = createClient(config);
+  // Web login is only reachable while setup is incomplete (or the configured
+  // session turns out to be unauthorized at startup).
+  const setupState = { active: setupMode };
+  const webLogin = createWebLogin({
+    env: process.env,
+    isSetupActive: () => setupState.active,
+  });
 
   let healthServer = null;
-  if (config.enableHealthServer) {
+  let client = null;
+  let shuttingDown = false;
+
+  function ensureHttpServer(getStatus) {
+    if (healthServer) return healthServer;
     healthServer = startHealthServer({
       port: config.port,
-      getStatus: () => ({
-        connected: Boolean(client.connected),
-        uptimeSeconds: Math.floor(process.uptime()),
-      }),
+      route: (req, res, urlPath) => webLogin.handle(req, res, urlPath),
+      getStatus,
     });
+    return healthServer;
   }
 
-  let shuttingDown = false;
   async function shutdown(signal) {
     if (shuttingDown) return;
     shuttingDown = true;
@@ -42,7 +46,12 @@ async function main() {
       // ignore
     }
     try {
-      await client.destroy();
+      await webLogin.closeAll();
+    } catch {
+      // ignore
+    }
+    try {
+      if (client) await client.destroy();
     } catch {
       // ignore
     }
@@ -58,18 +67,63 @@ async function main() {
     logger.error('unhandledRejection:', err);
   });
 
+  // -------------------------------------------------------------------------
+  // Setup mode: missing/invalid env vars → serve the web login wizard
+  // instead of crash-looping on Railway.
+  // -------------------------------------------------------------------------
+  if (setupMode) {
+    logger.warn('\n⛔️ تنظیمات ناقص است؛ برنامه بسته نمی‌شود و رابط وب راه‌اندازی فعال می‌شود:');
+    if (problems.length > 0) {
+      for (const problem of problems) logger.warn('   • ' + problem);
+    } else {
+      logger.warn('   • STRING_SESSION نامعتبر یا ناقص است.');
+    }
+    ensureHttpServer(() => ({
+      connected: false,
+      setupMode: true,
+      uptimeSeconds: Math.floor(process.uptime()),
+    }));
+    logger.info(`رابط وب راه‌اندازی فعال است: http://0.0.0.0:${config.port}/login (و /)`);
+    logger.info('بعد از ورود، مقادیر API_ID، API_HASH و STRING_SESSION را در Railway → Variables بگذار و Redeploy کن.');
+    return;
+  }
+
+  // -------------------------------------------------------------------------
+  // Normal mode: all credentials present → run the self-bot, /login = 404.
+  // -------------------------------------------------------------------------
+  setupState.active = false;
+  client = createClient(config);
+
+  if (config.enableHealthServer) {
+    ensureHttpServer(() => ({
+      connected: Boolean(client.connected),
+      setupMode: false,
+      uptimeSeconds: Math.floor(process.uptime()),
+    }));
+  }
+
   logger.info('در حال اتصال به تلگرام...');
   await client.connect();
 
   const authorized = await client.checkAuthorization();
   if (!authorized) {
-    logger.error('STRING_SESSION معتبر نیست یا منقضی شده است. دوباره `npm run login` را اجرا کن.');
+    logger.error(
+      'STRING_SESSION معتبر نیست یا منقضی شده است؛ به‌جای خروج، رابط وب راه‌اندازی فعال شد تا نشست جدید بسازی: /login',
+    );
     try {
       await client.destroy();
     } catch {
       // ignore
     }
-    process.exit(1);
+    client = null;
+    setupState.active = true;
+    ensureHttpServer(() => ({
+      connected: false,
+      setupMode: true,
+      uptimeSeconds: Math.floor(process.uptime()),
+    }));
+    logger.info(`رابط وب راه‌اندازی فعال است: http://0.0.0.0:${config.port}/login (و /)`);
+    return;
   }
 
   const me = await client.getMe();

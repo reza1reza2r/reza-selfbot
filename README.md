@@ -36,6 +36,15 @@ npm run login
 STRING_SESSION=1BQANOTEuMTA4LjU2LjE...
 ```
 
+### 🌐 روش وب روی Railway (بدون ترمینال)
+اگر روی **Railway** دیپلوی می‌کنی و به ترمینال دسترسی نداری، می‌توانی `STRING_SESSION` را از مرورگر گوشی بسازی:
+1. ریپو را در Railway دیپلوی کن؛ لازم نیست همهٔ متغیرها از اول کامل باشند (می‌توانی فقط `API_ID` و `API_HASH` را بگذاری یا هیچ‌کدام).
+2. اگر `API_ID`، `API_HASH` یا `STRING_SESSION` ناقص/نامعتبر باشد، برنامه دیگر Crash نمی‌کند؛ سرور HTTP روی `PORT` بالا می‌ماند و رابط وب راه‌اندازی روی `/` و `/login` فعال می‌شود.
+3. دامنهٔ Railway را در مرورگر باز کن (مثلاً `https://<your-app>.up.railway.app/login`): `API_ID` و `API_HASH` و شمارهٔ تلگرام → کد ورود → رمز دومرحله‌ای (اگر داری).
+4. دکمهٔ **کپی** را بزن و `STRING_SESSION` را در Railway → **Variables** بگذار (همراه با `API_ID` و `API_HASH` اگر از قبل نبودند) و **Redeploy** کن.
+5. بعد از کامل شدن متغیرها، ربات به‌صورت معمولی به تلگرام وصل می‌شود و `/login` برای امنیت **غیرفعال (404)** می‌شود.
+> نشست ورود موقت حدود ۱۰ دقیقه در حافظه معتبر است و بعد از آن خودکار بسته می‌شود. `API_HASH`، کد ورود، رمز 2FA و `STRING_SESSION` هرگز در لاگ‌ها ثبت نمی‌شوند.
+
 ### ۴) فایل `.env`
 ```bash
 cp .env.example .env
@@ -119,12 +128,15 @@ npm start
 
 ---
 
-## 🏥 سرور سلامت (Health Check)
-- `GET /` و `GET /health` → پاسخ `200` با JSON:
+## 🏥 سرور سلامت (Health Check) و صفحهٔ ورود وب
+- `GET /health` همیشه → پاسخ `200` با JSON:
 ```json
-{ "status": "ok", "service": "reza-selfbot", "connected": true, "uptimeSeconds": 123, "timestamp": "..." }
+{ "status": "ok", "service": "reza-selfbot", "connected": true, "uptimeSeconds": 123, "setupMode": false, "timestamp": "..." }
 ```
-- روی هاست‌هایی مثل **Wispbyte / Freesrv** کافی است متغیرهای محیطی (به‌خصوص `STRING_SESSION` و `PORT`) را بگذاری و دستور شروع را `npm start` قرار دهی.
+- وقتی همهٔ `API_ID` / `API_HASH` / `STRING_SESSION` کامل و معتبر باشند: `GET /` هم همان JSON سلامت را می‌دهد و `/login` → `404`.
+- وقتی تنظیمات ناقص/نامعتبر باشد (حالت `setupMode`): `GET /` و `GET /login` صفحهٔ وب ورود (HTML فارسی، تیره و موبایل‌پسند) را برمی‌گردانند و `GET /health` همچنان JSON با `"setupMode": true` است.
+- APIهای ورود: `POST /api/login/start` (ارسال کد) و `POST /api/login/verify` (تأیید کد/رمز 2FA) — فقط در حالت `setupMode` فعال‌اند، بدنهٔ JSON حداکثر ۱۶KB، محدودیت نرخ ساده، و پیام‌های خطای فارسی برای `PHONE_CODE_INVALID`، `PHONE_CODE_EXPIRED`، `PASSWORD_HASH_INVALID`، `FLOOD_WAIT` و... .
+- روی هاست‌هایی مثل **Wispbyte / Freesrv / Railway** کافی است متغیرهای محیطی (به‌خصوص `STRING_SESSION` و `PORT`) را بگذاری و دستور شروع را `npm start` قرار دهی.
 - اگر هاست پورت را از متغیر `PORT` می‌دهد، همان را دست نزن.
 
 ---
@@ -156,11 +168,12 @@ node --check src/index.js    # بررسی سینتکس (روی همهٔ فایل
 ```
 reza-selfbot/
 ├─ src/
-│  ├─ index.js            # نقطهٔ شروع: اتصال، رویدادها، سرور سلامت، خاموشی تمیز
-│  ├─ login.js            # npm run login — ساخت STRING_SESSION
+│  ├─ index.js            # نقطهٔ شروع: اتصال، سرور سلامت/ورود وب، خاموشی تمیز
+│  ├─ login.js            # npm run login — ساخت STRING_SESSION در ترمینال
+│  ├─ webLogin.js         # رابط وب /login یک‌باره برای Railway (بدون ترمینال)
 │  ├─ config.js           # خواندن/اعتبارسنجی متغیرهای محیطی
 │  ├─ client.js           # ساخت کلاینت GramJS
-│  ├─ health.js           # سرور سلامت HTTP
+│  ├─ health.js           # سرور سلامت HTTP + مسیردهی به صفحهٔ ورود وب
 │  ├─ logger.js
 │  ├─ commands/           # help, ping, stats, cleanbots, leavechannels, muteall, save
 │  └─ lib/                # filters (امنیت), args, flood, batch, dialogs, format, ui
