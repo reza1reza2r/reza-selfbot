@@ -16,6 +16,7 @@ module.exports = {
       `<code>${p}stats</code> — آمار زندهٔ گفتگوها`,
       `<code>${p}cleanbots [dry|del|block] [limit]</code> — پاک‌سازی ربات‌های بدون تیک‌آبی (پیش‌فرض: dry)`,
       `<code>${p}cleanbots_unread &lt;min&gt; [dry|del|block] [limit]</code> — فقط ربات‌هایی با حداقل min پیام نخوانده`,
+      `<code>${p}cleandeleted [dry|del] [limit]</code> — پاک‌سازی چت‌های Deleted Account (غیرپین)`,
       `<code>${p}leavechannels [dry|run]</code> — ترک کانال‌های غیرسنجاق و غیرمالک (پیش‌فرض: dry)`,
       `<code>${p}muteall [bots|channels|dry]</code> — بی‌صدا کردن دائمیِ ربات‌ها یا کانال‌ها`,
       `<code>${p}save</code> — با ریپلای روی یک پیام/مدیا، کپی آن را در Saved Messages ذخیره می‌کند`,

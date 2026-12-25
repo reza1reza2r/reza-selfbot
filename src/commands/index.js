@@ -14,12 +14,14 @@ const leavechannelsCommand = require('./leavechannels');
 const muteallCommand = require('./muteall');
 const saveCommand = require('./save');
 const autoreplyModule = require('./autoreply');
+const cleandeletedCommand = require('./cleandeleted');
 
 const allCommands = [
   helpCommand,
   pingCommand,
   statsCommand,
   ...cleanbotsModule.commands,
+  cleandeletedCommand,
   leavechannelsCommand,
   muteallCommand,
   saveCommand,
