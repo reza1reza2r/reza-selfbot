@@ -6,7 +6,7 @@
  * Account #1 (primary STRING_SESSION) receives the command in its Saved
  * Messages and executes it on the selected accounts (all | 1 | 2 | 1,3 | 1-3):
  *   .acc list
- *   .acc join <@channel|link> [target]
+ *   .acc join <@ch1|link> [@ch2|link ...] [nomute] [target]
  *   .acc leave <@channel|link> [target]
  *   .acc start <@bot|full bot link> [startParam]
  *   .acc phone <@bot|full bot link> [target]
@@ -29,6 +29,8 @@ const { selectTargetAccounts } = require('../lib/clients');
 const { fetchAllDialogs } = require('../lib/dialogs');
 const { getDialogKind } = require('../lib/filters');
 const logger = require('../logger');
+
+const MUTE_FOREVER = 2147483647; // max int32 -> muted "forever" (same as muteall)
 
 const ERROR_TEXT = Object.freeze({
   USER_ALREADY_PARTICIPANT: 'از قبل عضو است',
@@ -97,8 +99,8 @@ function describeError(err) {
   return shortError(err);
 }
 
-function okOutcome() {
-  return { kind: 'ok', text: '✅ موفق' };
+function okOutcome(text = '✅ موفق') {
+  return { kind: 'ok', text };
 }
 function infoOutcome(text) {
   return { kind: 'info', text };
@@ -127,18 +129,87 @@ function formatPhoneNumber(raw) {
 // Per-account actions (throw on real errors so withFloodWait can retry them)
 // ---------------------------------------------------------------------------
 
-async function joinForAccount(account, target) {
+function muteSettings() {
+  return new Api.InputPeerNotifySettings({
+    showPreviews: false,
+    silent: true,
+    muteUntil: MUTE_FOREVER,
+  });
+}
+
+async function mutePeer(client, peer) {
+  const inputPeer = await client.getInputEntity(peer);
+  await client.invoke(
+    new Api.account.UpdateNotifySettings({
+      peer: new Api.InputNotifyPeer({ peer: inputPeer }),
+      settings: muteSettings(),
+    }),
+  );
+}
+
+/** Join once (no FloodWait handling here — caller wraps with withFloodWait). */
+async function joinChannelOnce(client, target) {
   try {
-    if (target.kind === 'invite') {
-      await account.client.invoke(new Api.messages.ImportChatInvite({ hash: target.value }));
-    } else {
-      await account.client.invoke(new Api.channels.JoinChannel({ channel: target.value }));
-    }
-    return okOutcome();
+    const res =
+      target.kind === 'invite'
+        ? await client.invoke(new Api.messages.ImportChatInvite({ hash: target.value }))
+        : await client.invoke(new Api.channels.JoinChannel({ channel: target.value }));
+    const chat = res && Array.isArray(res.chats) && res.chats.length > 0 ? res.chats[0] : null;
+    return { already: false, chat };
   } catch (err) {
-    if (telegramErrorName(err) === 'USER_ALREADY_PARTICIPANT') return infoOutcome('ℹ️ از قبل عضو');
+    if (telegramErrorName(err) === 'USER_ALREADY_PARTICIPANT') return { already: true, chat: null };
     throw err;
   }
+}
+
+/** Find a peer we can pass to account.UpdateNotifySettings after joining. */
+async function resolveChannelPeer(client, target, joinedChat) {
+  if (joinedChat) return joinedChat;
+  if (target.kind === 'username') return target.value;
+  const invite = await client.invoke(new Api.messages.CheckChatInvite({ hash: target.value }));
+  if (invite && invite.className === 'ChatInviteAlready' && invite.chat) return invite.chat;
+  throw new Error('کانال/گروه برای بی‌صدا کردن پیدا نشد');
+}
+
+/**
+ * Join one channel/group for one account and, unless `mute` is false, mute it
+ * forever. A mute failure never turns the join into a failure — it is reported
+ * alongside the successful join.
+ */
+async function joinSingleForAccount(account, target, { mute = true, floodOptions } = {}) {
+  const { client } = account;
+
+  let joined;
+  try {
+    joined = await withFloodWait(() => joinChannelOnce(client, target), floodOptions);
+  } catch (err) {
+    return errorOutcome(err);
+  }
+
+  if (!mute) {
+    return joined.already ? infoOutcome('ℹ️ از قبل عضو') : okOutcome('✅ عضو شد');
+  }
+
+  let muteFailure = null;
+  try {
+    const peer = await resolveChannelPeer(client, target, joined.chat);
+    await withFloodWait(() => mutePeer(client, peer), floodOptions);
+  } catch (err) {
+    muteFailure = describeError(err);
+  }
+
+  if (joined.already) {
+    return infoOutcome(
+      muteFailure
+        ? `ℹ️ از قبل عضو (بی‌صدا نشد: ${escapeHtml(muteFailure)})`
+        : 'ℹ️ از قبل عضو (بی‌صدا شد)',
+    );
+  }
+  return okOutcome(
+    muteFailure
+      ? `✅ عضو شد (بی‌صدا نشد: ${escapeHtml(muteFailure)})`
+      : '✅ عضو شد و بی‌صدا شد',
+  );
 }
 
 async function leaveEntity(client, entity) {
@@ -281,8 +352,6 @@ async function statsForAccount(account) {
 
 function buildAction(parsed) {
   switch (parsed.sub) {
-    case 'join':
-      return (account) => joinForAccount(account, parsed.target);
     case 'leave':
       return (account) => leaveForAccount(account, parsed.target);
     case 'start':
@@ -331,10 +400,20 @@ function targetLabel(target) {
   return target.kind === 'invite' ? 'لینک دعوت' : `@${target.value}`;
 }
 
+function channelLabel(target) {
+  if (!target) return '';
+  return target.kind === 'invite' ? `+${target.value}` : `@${target.value}`;
+}
+
 function actionTitle(parsed) {
   switch (parsed.sub) {
-    case 'join':
-      return `عضویت در ${targetLabel(parsed.target)}`;
+    case 'join': {
+      const channels = parsed.channels || [];
+      if (channels.length === 1) {
+        return `عضویت در ${targetLabel(channels[0])}${parsed.mute ? ' و بی‌صدا کردن' : ''}`;
+      }
+      return `عضویت در ${channels.length} کانال/گروه${parsed.mute ? ' (بی‌صدا کردن خودکار)' : ''}`;
+    }
     case 'leave':
       return `خروج از ${targetLabel(parsed.target)}`;
     case 'start':
@@ -382,6 +461,9 @@ function renderAccountList(pool, p) {
     `<code>${escapeHtml(p)}acc join @channel</code> · <code>${escapeHtml(p)}acc 2 join @channel</code>`,
   );
   lines.push(
+    `<code>${escapeHtml(p)}acc join @ch1 @ch2 https://t.me/+AbC123</code> — چندلینکی + بی‌صدا کردن خودکار`,
+  );
+  lines.push(
     `<code>${escapeHtml(p)}acc start @SomeBot ref123</code> · <code>${escapeHtml(p)}acc all ping</code>`,
   );
   lines.push(`<code>${escapeHtml(p)}acc phone @SomeBot</code> — ارسال شمارهٔ تلفن به ربات`);
@@ -391,7 +473,8 @@ function renderAccountList(pool, p) {
 function renderFinal({ title, results, problemLines, aborted }) {
   const lines = [`👥 <b>${title}</b>`, ''];
   for (const r of results) {
-    lines.push(`• ${formatAccountLabel(r.account)} — ${r.text}`);
+    const chan = r.channel ? ` → <code>${escapeHtml(channelLabel(r.channel))}</code>` : '';
+    lines.push(`• ${formatAccountLabel(r.account)}${chan} — ${r.text}`);
   }
   if (problemLines.length > 0) {
     lines.push('', '<b>اکانت‌های رد شده:</b>', ...problemLines);
@@ -414,7 +497,7 @@ function usageText(p) {
   return [
     '⚠️ <b>راهنمای دستور acc</b>',
     `<code>${p}acc list</code> — لیست و وضعیت اکانت‌های متصل`,
-    `<code>${p}acc join &lt;@channel|لینک&gt; [all|1,2]</code> — عضویت در کانال/گروه`,
+    `<code>${p}acc join &lt;@channel|لینک&gt; [@ch2 ...] [nomute] [all|1,2]</code> — عضویت در یک یا چند کانال/گروه + بی‌صدا کردن خودکار`,
     `<code>${p}acc leave &lt;@channel|لینک&gt; [all|1,2]</code> — خروج از کانال/گروه`,
     `<code>${p}acc start &lt;@bot|لینک ربات&gt; [کد]</code> — استارت ربات (کد رفرال)`,
     `<code>${p}acc phone &lt;@bot|لینک ربات&gt; [all|1,2]</code> — ارسال شمارهٔ تلفن اکانت به ربات (دکمهٔ «ارسال شماره تلفن»)`,
@@ -423,6 +506,8 @@ function usageText(p) {
     'مثال‌ها:',
     `<code>${p}acc join @channel</code> · <code>${p}acc 2 join @channel</code>`,
     `<code>${p}acc join https://t.me/+AbC123</code> · <code>${p}acc leave @channel</code>`,
+    `<code>${p}acc join @ch1 @ch2 https://t.me/+AbC123</code> — چندلینک با هم، همه بی‌صدا می‌شوند`,
+    `<code>${p}acc 2 join @ch1, https://t.me/ch2</code> · <code>${p}acc join @ch1 @ch2 nomute</code> — بدون بی‌صدا کردن`,
     `<code>${p}acc start @SomeBot ref123</code>`,
     `<code>${p}acc start https://t.me/SomeBot?start=ref123</code>`,
     `<code>${p}acc phone @SomeBot</code> · <code>${p}acc 2 phone @SomeBot</code>`,
@@ -463,8 +548,22 @@ const accCommand = {
       return;
     }
 
-    const multi = accounts.length > 1;
-    const delayMs = multi ? Math.max(0, Number(ctx.config.multiActionDelayMs) || 0) : 0;
+    const isJoin = parsed.sub === 'join';
+    const jobs = [];
+    if (isJoin) {
+      // One job per (account, channel) so each join/mute is isolated and
+      // reported individually.
+      for (const account of accounts) {
+        for (const channel of parsed.channels) {
+          jobs.push({ account, channel });
+        }
+      }
+    } else {
+      for (const account of accounts) jobs.push({ account });
+    }
+
+    const staggered = jobs.length > 1;
+    const delayMs = staggered ? Math.max(0, Number(ctx.config.multiActionDelayMs) || 0) : 0;
     const title = escapeHtml(actionTitle(parsed));
     const action = buildAction(parsed);
 
@@ -474,45 +573,61 @@ const accCommand = {
     const results = [];
     let aborted = false;
 
-    for (let i = 0; i < accounts.length; i += 1) {
-      const account = accounts[i];
+    for (let i = 0; i < jobs.length; i += 1) {
+      const job = jobs[i];
+      const account = job.account;
 
       if (isCancelled()) {
         aborted = true;
-        for (const rest of accounts.slice(i)) {
-          results.push({ account: rest, kind: 'cancelled', text: '⏹ لغو شد' });
+        for (const rest of jobs.slice(i)) {
+          results.push({
+            account: rest.account,
+            channel: rest.channel,
+            kind: 'cancelled',
+            text: '⏹ لغو شد',
+          });
         }
         break;
       }
 
-      if (multi) {
+      if (staggered) {
+        const chan = job.channel ? ` → ${escapeHtml(channelLabel(job.channel))}` : '';
         await editStatus(
           status,
-          `⏳ ${title} — ${i + 1}/${accounts.length} (${formatAccountLabel(account)})`,
+          `⏳ ${title} — ${i + 1}/${jobs.length} (${formatAccountLabel(account)}${chan})`,
         );
       }
 
+      const floodOptions = {
+        maxRetries: ctx.config.maxFloodRetries,
+        maxWaitSeconds: ctx.config.maxFloodWaitSeconds,
+        onFlood: (seconds, attempt) => {
+          logger.warn(
+            `FLOOD_WAIT ${seconds}s — اکانت #${account.index} — تلاش ${attempt} (${parsed.sub})`,
+          );
+        },
+      };
+
       let outcome;
-      try {
-        outcome = await withFloodWait(() => action(account), {
-          maxRetries: ctx.config.maxFloodRetries,
-          maxWaitSeconds: ctx.config.maxFloodWaitSeconds,
-          onFlood: (seconds, attempt) => {
-            logger.warn(
-              `FLOOD_WAIT ${seconds}s — اکانت #${account.index} — تلاش ${attempt} (${parsed.sub})`,
-            );
-          },
+      if (isJoin) {
+        outcome = await joinSingleForAccount(account, job.channel, {
+          mute: parsed.mute,
+          floodOptions,
         });
-      } catch (err) {
-        outcome = errorOutcome(err);
+      } else {
+        try {
+          outcome = await withFloodWait(() => action(account), floodOptions);
+        } catch (err) {
+          outcome = errorOutcome(err);
+        }
       }
-      results.push({ account, ...outcome });
+      results.push({ account, channel: job.channel, ...outcome });
 
-      if (multi) {
-        await editStatus(status, `⏳ ${title} — ${results.length}/${accounts.length}`);
+      if (staggered) {
+        await editStatus(status, `⏳ ${title} — ${results.length}/${jobs.length}`);
       }
 
-      if (i < accounts.length - 1 && delayMs > 0 && !isCancelled()) {
+      if (i < jobs.length - 1 && delayMs > 0 && !isCancelled()) {
         await sleep(delayMs);
       }
     }
@@ -529,4 +644,8 @@ module.exports._internals = {
   describeError,
   renderAccountList,
   formatPhoneNumber,
+  channelLabel,
+  MUTE_FOREVER,
+  muteSettings,
+  joinSingleForAccount,
 };

@@ -11,7 +11,12 @@ const assert = require('node:assert/strict');
 const configModule = require('../src/config');
 const args = require('../src/lib/args');
 const { selectTargetAccounts } = require('../src/lib/clients');
-const { formatPhoneNumber } = require('../src/commands/acc')._internals;
+const {
+  formatPhoneNumber,
+  MUTE_FOREVER,
+  muteSettings,
+  channelLabel,
+} = require('../src/commands/acc')._internals;
 
 let passed = 0;
 const failures = [];
@@ -308,32 +313,130 @@ test('parses .acc join with default all, prefix target and trailing target', () 
     ok: true,
     sub: 'join',
     targets: ALL,
-    target: { kind: 'username', value: 'channel' },
+    channels: [{ kind: 'username', value: 'channel' }],
+    mute: true,
   });
   assert.deepEqual(args.parseAccArgs(['all', 'join', '@channel']), {
     ok: true,
     sub: 'join',
     targets: ALL,
-    target: { kind: 'username', value: 'channel' },
+    channels: [{ kind: 'username', value: 'channel' }],
+    mute: true,
   });
   assert.deepEqual(args.parseAccArgs(['2', 'join', '@channel']), {
     ok: true,
     sub: 'join',
     targets: only(2),
-    target: { kind: 'username', value: 'channel' },
+    channels: [{ kind: 'username', value: 'channel' }],
+    mute: true,
   });
   assert.deepEqual(args.parseAccArgs(['join', 'https://t.me/+AbC123', '1,3']), {
     ok: true,
     sub: 'join',
     targets: only(1, 3),
-    target: { kind: 'invite', value: 'AbC123' },
+    channels: [{ kind: 'invite', value: 'AbC123' }],
+    mute: true,
   });
   assert.deepEqual(args.parseAccArgs(['join', 't.me/joinchat/XyZ_123', '2']), {
     ok: true,
     sub: 'join',
     targets: only(2),
-    target: { kind: 'invite', value: 'XyZ_123' },
+    channels: [{ kind: 'invite', value: 'XyZ_123' }],
+    mute: true,
   });
+});
+
+test('parses .acc join with multiple links separated by spaces, commas and newlines', () => {
+  assert.deepEqual(args.parseAccArgs(['join', '@ch1', '@ch2', 'https://t.me/+abc123']), {
+    ok: true,
+    sub: 'join',
+    targets: ALL,
+    channels: [
+      { kind: 'username', value: 'ch1' },
+      { kind: 'username', value: 'ch2' },
+      { kind: 'invite', value: 'abc123' },
+    ],
+    mute: true,
+  });
+  // .acc 2 join @ch1, https://t.me/ch2
+  assert.deepEqual(args.parseAccArgs(['2', 'join', '@ch1,', 'https://t.me/ch2']), {
+    ok: true,
+    sub: 'join',
+    targets: only(2),
+    channels: [
+      { kind: 'username', value: 'ch1' },
+      { kind: 'username', value: 'ch2' },
+    ],
+    mute: true,
+  });
+  // commas inside one token
+  const comma = args.parseAccArgs(['join', '@ch1,@ch2,https://t.me/+abc123']);
+  assert.equal(comma.ok, true);
+  assert.deepEqual(comma.channels.map((c) => c.value), ['ch1', 'ch2', 'abc123']);
+  // .acc all join @ch1\n@ch2 (newline inside one token or separate tokens)
+  const nl = args.parseAccArgs(['all', 'join', '@ch1\n@ch2']);
+  assert.equal(nl.ok, true);
+  assert.deepEqual(nl.targets, ALL);
+  assert.deepEqual(nl.channels.map((c) => c.value), ['ch1', 'ch2']);
+  const nl2 = args.parseAccArgs(['join', '@ch1', '\n@ch2']);
+  assert.equal(nl2.ok, true);
+  assert.deepEqual(nl2.channels.map((c) => c.value), ['ch1', 'ch2']);
+});
+
+test('deduplicates join targets preserving order', () => {
+  const res = args.parseAccArgs([
+    'join',
+    '@MyChannel',
+    'https://t.me/mychannel',
+    'https://t.me/+AbC123',
+    't.me/+AbC123',
+    '@other',
+    '@myChannel',
+  ]);
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.channels, [
+    { kind: 'username', value: 'MyChannel' },
+    { kind: 'invite', value: 'AbC123' },
+    { kind: 'username', value: 'other' },
+  ]);
+});
+
+test('join defaults to mute: true and nomute (anywhere, any case) turns it off', () => {
+  assert.equal(args.parseAccArgs(['join', '@ch1']).mute, true);
+  assert.equal(args.parseAccArgs(['join', '@ch1', 'nomute']).mute, false);
+  assert.equal(args.parseAccArgs(['join', '@ch1', '@ch2', 'NOMUTE']).mute, false);
+  assert.equal(args.parseAccArgs(['Nomute', '2', 'join', '@ch1']).mute, false);
+  assert.deepEqual(args.parseAccArgs(['Nomute', '2', 'join', '@ch1']).targets, only(2));
+  const inline = args.parseAccArgs(['join', '@ch1,NoMute', 'https://t.me/ch2']);
+  assert.equal(inline.ok, true);
+  assert.equal(inline.mute, false);
+  assert.deepEqual(inline.channels.map((c) => c.value), ['ch1', 'ch2']);
+});
+
+test('parses .acc join account selectors alongside multiple channel links', () => {
+  assert.deepEqual(args.parseAccArgs(['2', 'join', '@ch1', '@ch2']), {
+    ok: true,
+    sub: 'join',
+    targets: only(2),
+    channels: [
+      { kind: 'username', value: 'ch1' },
+      { kind: 'username', value: 'ch2' },
+    ],
+    mute: true,
+  });
+  assert.deepEqual(args.parseAccArgs(['all', 'join', '@ch1', '@ch2']).targets, ALL);
+  const trailing = args.parseAccArgs(['join', '@ch1', '@ch2', 'https://t.me/+abc123', '1,3']);
+  assert.equal(trailing.ok, true);
+  assert.deepEqual(trailing.targets, only(1, 3));
+  assert.deepEqual(trailing.channels.map((c) => c.kind), ['username', 'username', 'invite']);
+  const commaSelector = args.parseAccArgs(['join', '@ch1', '@ch2', '1,2']);
+  assert.equal(commaSelector.ok, true);
+  assert.deepEqual(commaSelector.targets, only(1, 2));
+  assert.equal(commaSelector.channels.length, 2);
+  // links and @usernames are never account selectors
+  assert.deepEqual(args.parseAccArgs(['join', '@ch1', 'https://t.me/ch2']).targets, ALL);
+  // account target given both before and after the subcommand is rejected
+  assert.equal(args.parseAccArgs(['2', 'join', '@ch1', '@ch2', '3']).ok, false);
 });
 
 test('parses .acc leave with targets and ranges', () => {
@@ -474,8 +577,8 @@ test('rejects invalid .acc invocations', () => {
   assert.equal(args.parseAccArgs(['start']).ok, false);
   assert.equal(args.parseAccArgs(['0', 'ping']).ok, false);
   assert.equal(args.parseAccArgs(['list', 'extra']).ok, false);
-  assert.equal(args.parseAccArgs(['join', '@chan', 'abc']).ok, false);
-  assert.equal(args.parseAccArgs(['join', '@chan', 'all', 'extra']).ok, false);
+  assert.equal(args.parseAccArgs(['join', '@chan', 'https://example.com/nope']).ok, false);
+  assert.equal(args.parseAccArgs(['join', '@chan', 'x']).ok, false);
   assert.equal(args.parseAccArgs(['2', '2', 'ping']).ok, false);
   assert.equal(args.parseAccArgs(['2', 'join', '@chan', '3']).ok, false); // target given twice
   assert.equal(args.parseAccArgs(['start', 'https://t.me/+AbC123xyz']).ok, false);
@@ -485,6 +588,22 @@ test('rejects invalid .acc invocations', () => {
   assert.equal(args.parseAccArgs(['phone', 't.me/+AbC123xyz']).ok, false);
   assert.equal(args.parseAccArgs(['2', 'phone', '@SomeBot', '3']).ok, false);
   assert.equal(args.parseAccArgs(['phone', '@SomeBot', '1,2', 'extra']).ok, false);
+});
+
+// ---------------------------------------------------------------------------
+// .acc join auto-mute helpers
+// ---------------------------------------------------------------------------
+
+section('.acc join auto-mute helpers');
+
+test('muteSettings mutes forever (same pattern as .muteall) and channelLabel formats targets', () => {
+  assert.equal(MUTE_FOREVER, 2147483647);
+  const settings = muteSettings();
+  assert.equal(settings.muteUntil, 2147483647);
+  assert.equal(settings.silent, true);
+  assert.equal(settings.showPreviews, false);
+  assert.equal(channelLabel({ kind: 'username', value: 'ch1' }), '@ch1');
+  assert.equal(channelLabel({ kind: 'invite', value: 'AbC123' }), '+AbC123');
 });
 
 // ---------------------------------------------------------------------------

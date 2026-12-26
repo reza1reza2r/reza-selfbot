@@ -265,6 +265,8 @@ function parseBotTarget(raw) {
  * `.acc` subcommand parser (pure). Examples:
  *   .acc list
  *   .acc join @channel
+ *   .acc join @ch1 @ch2 https://t.me/+AbC123
+ *   .acc join @ch1, https://t.me/ch2 1,3 nomute
  *   .acc all join @channel
  *   .acc 2 join @channel
  *   .acc join @channel 1,3
@@ -276,12 +278,23 @@ function parseBotTarget(raw) {
  *   .acc all ping        .acc 2 stats        .acc ping 2
  */
 function parseAccArgs(args = []) {
-  const tokens = (Array.isArray(args) ? args : [])
+  let tokens = (Array.isArray(args) ? args : [])
     .map((t) => String(t).trim())
     .filter(Boolean);
 
   if (tokens.length === 0) {
     return { ok: false, error: 'زیردستور را بنویس: list | join | leave | start | phone | ping | stats' };
+  }
+
+  // Optional `nomute` keyword anywhere in args (case-insensitive): skips the
+  // automatic mute that `.acc join` performs after joining.
+  let mute = true;
+  if (tokens.some((t) => t.toLowerCase() === 'nomute')) {
+    mute = false;
+    tokens = tokens.filter((t) => t.toLowerCase() !== 'nomute');
+    if (tokens.length === 0) {
+      return { ok: false, error: 'زیردستور را بنویس: list | join | leave | start | phone | ping | stats' };
+    }
   }
 
   let targets = null;
@@ -304,7 +317,69 @@ function parseAccArgs(args = []) {
     return { ok: true, sub: 'list', targets: null };
   }
 
-  if (sub === 'join' || sub === 'leave') {
+  if (sub === 'join') {
+    // Flatten whitespace/newlines inside tokens (the dispatcher already splits
+    // by \s+, but direct callers may pass "@ch1\n@ch2" as one token).
+    let rest = tokens.flatMap((t) => String(t).split(/\s+/)).filter(Boolean);
+
+    // Trailing account selector (1,2 / all) — checked before splitting commas so
+    // "1,3" is never mistaken for channel targets.
+    let finalTargets = targets || ALL_TARGETS();
+    if (rest.length > 0 && looksLikeTargetSpec(rest[rest.length - 1])) {
+      if (targets) {
+        return { ok: false, error: 'هدف اکانت‌ها را دو بار مشخص کردی.' };
+      }
+      const trailing = parseTargetSpec(rest[rest.length - 1]);
+      if (!trailing.ok) return { ok: false, error: trailing.error };
+      finalTargets = cleanTargets(trailing);
+      rest = rest.slice(0, -1);
+    }
+
+    // Multiple channel targets separated by spaces, commas or newlines.
+    const pieces = [];
+    for (const token of rest) {
+      for (const part of String(token).split(',')) {
+        const piece = part.trim();
+        if (!piece) continue;
+        if (piece.toLowerCase() === 'nomute') {
+          mute = false;
+          continue;
+        }
+        pieces.push(piece);
+      }
+    }
+
+    if (pieces.length === 0) {
+      return { ok: false, error: 'لینک یا آیدی کانال/گروه را بنویس؛ مثال: @channel یا https://t.me/+AbC123' };
+    }
+
+    const channels = [];
+    const seen = new Set();
+    for (const piece of pieces) {
+      const parsedTarget = parseChannelTarget(piece);
+      if (!parsedTarget.ok) return parsedTarget;
+      const key = `${parsedTarget.kind}:${
+        parsedTarget.kind === 'username' ? parsedTarget.value.toLowerCase() : parsedTarget.value
+      }`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      channels.push({ kind: parsedTarget.kind, value: parsedTarget.value });
+    }
+
+    if (channels.length === 0) {
+      return { ok: false, error: 'لینک یا آیدی کانال/گروه را بنویس؛ مثال: @channel یا https://t.me/+AbC123' };
+    }
+
+    return {
+      ok: true,
+      sub: 'join',
+      targets: finalTargets,
+      channels,
+      mute,
+    };
+  }
+
+  if (sub === 'leave') {
     if (tokens.length === 0) {
       return { ok: false, error: 'لینک یا آیدی کانال/گروه را بنویس؛ مثال: @channel یا https://t.me/+AbC123' };
     }
@@ -322,7 +397,7 @@ function parseAccArgs(args = []) {
 
     return {
       ok: true,
-      sub,
+      sub: 'leave',
       targets: finalTargets,
       target: { kind: parsedTarget.kind, value: parsedTarget.value },
     };
