@@ -5,11 +5,15 @@ require('dotenv').config();
 const DEFAULTS = Object.freeze({
   CMD_PREFIX: '.',
   ACTION_DELAY_MS: 450,
+  MULTI_ACTION_DELAY_MS: 2200,
+  ENABLE_LOGIN: false,
   PORT: 3000,
   ENABLE_HEALTH_SERVER: true,
   MAX_FLOOD_WAIT_SECONDS: 300,
   MAX_FLOOD_RETRIES: 3,
 });
+
+const MAX_NUMBERED_SESSIONS = 20;
 
 /**
  * Parse an integer env value within [min, max]; fall back to default when
@@ -30,14 +34,61 @@ function parseBool(raw, fallback) {
   return fallback;
 }
 
+/**
+ * Collect every configured account session in a stable order:
+ *   #1 STRING_SESSION (primary controller)
+ *   then STRING_SESSION_2 ... STRING_SESSION_20 (numeric order)
+ *   then EXTRA_SESSIONS entries (comma / whitespace separated).
+ *
+ * Empty values are skipped and duplicate session strings are silently dropped
+ * (the first occurrence keeps its place) so the same auth key is never opened
+ * twice in one container (which Telegram rejects with AUTH_KEY_DUPLICATED).
+ *
+ * Returns [{ index, envName, label, session }]. Never log `session`.
+ */
+function parseSessions(env = process.env) {
+  const entries = [];
+  const seen = new Set();
+
+  const add = (raw, envName, label) => {
+    const session = String(raw === undefined || raw === null ? '' : raw).trim();
+    if (!session) return;
+    if (seen.has(session)) return;
+    seen.add(session);
+    entries.push({ index: entries.length + 1, envName, label: label || envName, session });
+  };
+
+  add(env.STRING_SESSION, 'STRING_SESSION', 'اکانت اصلی');
+  for (let n = 2; n <= MAX_NUMBERED_SESSIONS; n += 1) {
+    const name = `STRING_SESSION_${n}`;
+    add(env[name], name, name);
+  }
+
+  const extras = String(env.EXTRA_SESSIONS || '');
+  if (extras.trim()) {
+    const parts = extras.split(/[,\s]+/).filter(Boolean);
+    parts.forEach((part, i) => add(part, 'EXTRA_SESSIONS', `EXTRA_SESSIONS #${i + 1}`));
+  }
+
+  return entries;
+}
+
 function loadConfig(env = process.env) {
   const rawPrefix = env.CMD_PREFIX !== undefined ? String(env.CMD_PREFIX) : '';
   return {
     apiId: Number.parseInt(String(env.API_ID || '').trim(), 10) || 0,
     apiHash: String(env.API_HASH || '').trim(),
     stringSession: String(env.STRING_SESSION || '').trim(),
+    sessions: parseSessions(env),
     cmdPrefix: rawPrefix.length > 0 ? rawPrefix : DEFAULTS.CMD_PREFIX,
     actionDelayMs: parseIntInRange(env.ACTION_DELAY_MS, DEFAULTS.ACTION_DELAY_MS, 0, 60000),
+    multiActionDelayMs: parseIntInRange(
+      env.MULTI_ACTION_DELAY_MS,
+      DEFAULTS.MULTI_ACTION_DELAY_MS,
+      0,
+      60000,
+    ),
+    enableLogin: parseBool(env.ENABLE_LOGIN, DEFAULTS.ENABLE_LOGIN),
     port: parseIntInRange(env.PORT, DEFAULTS.PORT, 1, 65535),
     enableHealthServer: parseBool(env.ENABLE_HEALTH_SERVER, DEFAULTS.ENABLE_HEALTH_SERVER),
     maxFloodWaitSeconds: parseIntInRange(
@@ -79,8 +130,10 @@ function validateConfig(config) {
 
 module.exports = {
   DEFAULTS,
+  MAX_NUMBERED_SESSIONS,
   loadConfig,
   validateConfig,
+  parseSessions,
   parseBool,
   parseIntInRange,
 };

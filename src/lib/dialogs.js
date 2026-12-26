@@ -5,16 +5,25 @@ const { escapeHtml } = require('./format');
 const { floodSeconds } = require('./flood');
 
 const CACHE_TTL_MS = 3 * 60 * 1000;
-let cachedDialogs = null;
-let cachedAt = 0;
+// Cache is kept per client so extra accounts never receive account #1's dialogs.
+let cacheByClient = new WeakMap();
+
+function getCache(client) {
+  return client ? cacheByClient.get(client) || null : null;
+}
+
+function setCache(client, list) {
+  if (!client) return;
+  cacheByClient.set(client, { list, at: Date.now() });
+}
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function clearDialogsCache() {
-  cachedDialogs = null;
-  cachedAt = 0;
+function clearDialogsCache(client) {
+  if (client) cacheByClient.delete(client);
+  else cacheByClient = new WeakMap();
 }
 
 function withTimeout(promise, ms, label) {
@@ -39,8 +48,9 @@ function withTimeout(promise, ms, label) {
  */
 async function fetchAllDialogs(client, { forceRefresh = false, maxPerFolder = 250 } = {}) {
   const now = Date.now();
-  if (!forceRefresh && cachedDialogs && now - cachedAt < CACHE_TTL_MS) {
-    return cachedDialogs;
+  const cached = getCache(client);
+  if (!forceRefresh && cached && cached.list && now - cached.at < CACHE_TTL_MS) {
+    return cached.list;
   }
 
   const byId = new Map();
@@ -72,10 +82,10 @@ async function fetchAllDialogs(client, { forceRefresh = false, maxPerFolder = 25
           continue;
         }
         if (folder === 0) {
-          // Return stale cache if available instead of failing hard
-          if (cachedDialogs && cachedDialogs.length > 0) {
+          // Return stale cache (for this same client) instead of failing hard
+          if (cached && cached.list && cached.list.length > 0) {
             logger.warn('GetDialogs خطا داد؛ از کش قبلی استفاده می‌شود:', err.message || err);
-            return cachedDialogs;
+            return cached.list;
           }
           const secsMsg = waitSec ? ` (${waitSec} ثانیه صبر کن)` : '';
           const wrapped = new Error(
@@ -92,8 +102,7 @@ async function fetchAllDialogs(client, { forceRefresh = false, maxPerFolder = 25
 
   const list = [...byId.values()];
   if (list.length > 0) {
-    cachedDialogs = list;
-    cachedAt = Date.now();
+    setCache(client, list);
   }
   return list;
 }

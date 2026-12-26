@@ -8,8 +8,8 @@ const { StringSession } = require('telegram/sessions');
  * floodSleepThreshold is set to 0 so every FLOOD_WAIT surfaces to our own
  * withFloodWait wrapper, which enforces the safe wait cap & retry limit.
  */
-function createClient(config) {
-  const session = new StringSession(config.stringSession);
+function createClient(config, sessionString = config.stringSession) {
+  const session = new StringSession(sessionString);
 
   return new TelegramClient(session, config.apiId, config.apiHash, {
     connectionRetries: 5,

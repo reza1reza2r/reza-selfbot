@@ -1,7 +1,7 @@
 'use strict';
 
 const { loadConfig, validateConfig } = require('./config');
-const { createClient } = require('./client');
+const { createClientPool, STATUS } = require('./lib/clients');
 const { registerCommands } = require('./commands');
 const { startHealthServer } = require('./health');
 const { createWebLogin, isSessionFormatValid } = require('./webLogin');
@@ -14,16 +14,19 @@ async function main() {
   const sessionOk = isSessionFormatValid(config.stringSession);
   const setupMode = problems.length > 0 || !sessionOk;
 
-  // Web login is only reachable while setup is incomplete (or the configured
-  // session turns out to be unauthorized at startup).
+  // Web login is reachable while setup is incomplete (or the configured
+  // primary session turns out to be unauthorized at startup). When the bot is
+  // already connected it stays 404 unless ENABLE_LOGIN=true — that lets Reza
+  // generate a STRING_SESSION_2 from the browser without touching account #1.
   const setupState = { active: setupMode };
   const webLogin = createWebLogin({
     env: process.env,
     isSetupActive: () => setupState.active,
+    isLoginEnabled: () => Boolean(config.enableLogin),
   });
 
   let healthServer = null;
-  let client = null;
+  let pool = null;
   let shuttingDown = false;
 
   function ensureHttpServer(getStatus) {
@@ -34,6 +37,16 @@ async function main() {
       getStatus,
     });
     return healthServer;
+  }
+
+  function setupStatus() {
+    return {
+      connected: false,
+      setupMode: true,
+      accountsTotal: config.sessions.length,
+      accountsConnected: 0,
+      uptimeSeconds: Math.floor(process.uptime()),
+    };
   }
 
   async function shutdown(signal) {
@@ -51,7 +64,7 @@ async function main() {
       // ignore
     }
     try {
-      if (client) await client.destroy();
+      if (pool) await pool.destroyAll();
     } catch {
       // ignore
     }
@@ -78,88 +91,106 @@ async function main() {
     } else {
       logger.warn('   • STRING_SESSION نامعتبر یا ناقص است.');
     }
-    ensureHttpServer(() => ({
-      connected: false,
-      setupMode: true,
-      uptimeSeconds: Math.floor(process.uptime()),
-    }));
+    ensureHttpServer(setupStatus);
     logger.info(`رابط وب راه‌اندازی فعال است: http://0.0.0.0:${config.port}/login (و /)`);
     logger.info('بعد از ورود، مقادیر API_ID، API_HASH و STRING_SESSION را در Railway → Variables بگذار و Redeploy کن.');
+    logger.info(
+      'برای اکانت‌های اضافه: STRING_SESSION_2 … STRING_SESSION_20 (یا ENABLE_LOGIN=true برای ساخت نشست در /login).',
+    );
     return;
   }
 
   // -------------------------------------------------------------------------
-  // Normal mode: all credentials present → run the self-bot, /login = 404.
+  // Normal mode: all credentials present → run the self-bot, /login = 404
+  // (unless ENABLE_LOGIN=true, then /login stays open to add extra accounts).
   // -------------------------------------------------------------------------
   setupState.active = false;
-  client = createClient(config);
+  pool = createClientPool(config);
+  const primary = pool.getPrimary();
 
-  if (config.enableHealthServer) {
-    ensureHttpServer(() => ({
-      connected: Boolean(!setupState.active && client && client.connected),
-      setupMode: Boolean(setupState.active),
-      uptimeSeconds: Math.floor(process.uptime()),
-    }));
+  if (config.enableHealthServer || config.enableLogin) {
+    ensureHttpServer(() => {
+      const connected = Boolean(
+        !setupState.active &&
+          primary &&
+          primary.status === STATUS.CONNECTED &&
+          primary.client &&
+          primary.client.connected,
+      );
+      return {
+        connected,
+        setupMode: Boolean(setupState.active),
+        accountsTotal: pool ? pool.countTotal() : config.sessions.length,
+        accountsConnected: pool ? pool.countConnected() : 0,
+        uptimeSeconds: Math.floor(process.uptime()),
+      };
+    });
+  }
+
+  async function fallbackToSetupMode() {
+    try {
+      if (pool) await pool.destroyAll();
+    } catch {
+      // ignore
+    }
+    pool = null;
+    setupState.active = true;
+    ensureHttpServer(setupStatus);
+    logger.info(`رابط وب راه‌اندازی فعال است: http://0.0.0.0:${config.port}/login (و /)`);
   }
 
   logger.info('در حال اتصال به تلگرام...');
   try {
-    await client.connect();
+    await pool.connectPrimary();
   } catch (err) {
     const message = (err && err.message) || String(err);
     logger.error('راه‌اندازی ناموفق بود:', message);
-    if (/session|AUTH_KEY_DUPLICATED|AUTH_KEY_UNREGISTERED|SESSION_REVOKED|SESSION_EXPIRED/i.test(message)) {
+    if (/AUTH_KEY_UNREGISTERED/i.test(message)) {
+      logger.error(
+        'STRING_SESSION معتبر نیست یا منقضی شده است؛ به‌جای خروج، رابط وب راه‌اندازی فعال شد تا نشست جدید بسازی: /login',
+      );
+      await fallbackToSetupMode();
+      return;
+    }
+    if (/session|AUTH_KEY_DUPLICATED|SESSION_REVOKED|SESSION_EXPIRED/i.test(message)) {
       logger.error('STRING_SESSION باطل/تکراری شده است؛ رابط /login فعال می‌شود تا نشست جدید بسازی.');
-      try {
-        await client.destroy();
-      } catch {
-        // ignore
-      }
-      client = null;
-      setupState.active = true;
-      ensureHttpServer(() => ({
-        connected: false,
-        setupMode: true,
-        uptimeSeconds: Math.floor(process.uptime()),
-      }));
-      logger.info(`رابط وب راه‌اندازی فعال است: http://0.0.0.0:${config.port}/login (و /)`);
+      await fallbackToSetupMode();
       return;
     }
     throw err;
   }
 
-  const authorized = await client.checkAuthorization();
-  if (!authorized) {
-    logger.error(
-      'STRING_SESSION معتبر نیست یا منقضی شده است؛ به‌جای خروج، رابط وب راه‌اندازی فعال شد تا نشست جدید بسازی: /login',
-    );
-    try {
-      await client.destroy();
-    } catch {
-      // ignore
-    }
-    client = null;
-    setupState.active = true;
-    ensureHttpServer(() => ({
-      connected: false,
-      setupMode: true,
-      uptimeSeconds: Math.floor(process.uptime()),
-    }));
-    logger.info(`رابط وب راه‌اندازی فعال است: http://0.0.0.0:${config.port}/login (و /)`);
-    return;
-  }
-
-  const me = await client.getMe();
+  const me = primary.me;
   logger.info(
     `متصل شد به عنوان ${me.firstName || ''} ${me.lastName || ''}`.trim() +
       (me.username ? ` (@${me.username})` : '') +
       ` — id: ${me.id}`,
   );
-  logger.info(`پیشوند دستور: ${config.cmdPrefix} | فاصلهٔ هر عمل: ${config.actionDelayMs}ms`);
+  logger.info(
+    `پیشوند دستور: ${config.cmdPrefix} | فاصلهٔ هر عمل: ${config.actionDelayMs}ms | فاصلهٔ بین اکانت‌ها: ${config.multiActionDelayMs}ms`,
+  );
+  if (pool.countTotal() > 1) {
+    logger.info(`${pool.countTotal() - 1} اکانت اضافه پیکربندی شده — اتصال در پس‌زمینه انجام می‌شود.`);
+  }
+  if (config.enableLogin) {
+    logger.info('ENABLE_LOGIN=true است؛ صفحهٔ /login برای ساخت نشست اکانت جدید باز است.');
+  }
   logger.info(`از Saved Messages خودت دستور بفرست. راهنما: ${config.cmdPrefix}help`);
 
-  registerCommands(client, config, { ownerId: me.id });
+  registerCommands(primary.client, config, { ownerId: me.id, pool });
   logger.info(`ربات آماده است. آپ‌تایم: ${formatDuration(process.uptime())}`);
+
+  // Extra accounts connect one by one in the background: a broken extra session
+  // only marks that account as `error` and never disturbs account #1.
+  if (pool.countTotal() > 1) {
+    pool
+      .connectExtras({ delayMs: 1000 })
+      .then((results) => {
+        const okCount = results.filter((r) => r.ok).length;
+        logger.info(`اتصال اکانت‌های اضافه تمام شد: ${okCount}/${results.length} متصل.`);
+      })
+      .catch((err) => logger.error('خطا در اتصال اکانت‌های اضافه:', (err && err.message) || err));
+  }
 }
 
 main().catch((err) => {

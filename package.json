@@ -11,7 +11,7 @@
   "scripts": {
     "start": "node src/index.js",
     "login": "node src/login.js",
-    "test": "node tests/filters.test.js",
+    "test": "node tests/filters.test.js && node tests/acc.test.js",
     "check": "node --check src/index.js"
   },
   "dependencies": {

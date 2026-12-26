@@ -9,7 +9,10 @@
  * fresh STRING_SESSION, and paste it into Railway Variables.
  *
  * Security notes:
- *   - /login and /api/login/* return 404 as soon as setup is finished.
+ *   - /login and /api/login/* return 404 as soon as setup is finished,
+ *     unless ENABLE_LOGIN=true (then /login stays open in "add account" mode
+ *     to generate a STRING_SESSION_2 for a new account; the running primary
+ *     session is never replaced automatically).
  *   - Never logs apiHash, login code, 2FA password, loginId, or STRING_SESSION.
  *   - Pending GramJS clients live only in memory for ~10 minutes, then are
  *     disconnected and dropped.
@@ -294,10 +297,12 @@ function sendHtml(res, html, headOnly = false) {
 // HTML page (dark minimal, RTL, mobile friendly)
 // ---------------------------------------------------------------------------
 
-function renderLoginPage({ apiId = '', hasApiHash = false, hasSession = false, sessionOk = false } = {}) {
+function renderLoginPage({ apiId = '', hasApiHash = false, hasSession = false, sessionOk = false, mode = 'setup' } = {}) {
+  const addMode = mode === 'add';
   const boot = {
     apiId: String(apiId || ''),
     hasApiHash: Boolean(hasApiHash),
+    mode: addMode ? 'add' : 'setup',
   };
   const bootJson = JSON.stringify(boot).replace(/</g, '\\u003c');
   const apiIdValue = /^\d+$/.test(String(apiId)) ? String(apiId) : '';
@@ -306,9 +311,28 @@ function renderLoginPage({ apiId = '', hasApiHash = false, hasSession = false, s
     : 'رشتهٔ هگز از my.telegram.org';
   const apiHashBadge = hasApiHash ? '<span class="badge">✓ تنظیم‌شده در Variables</span>' : '';
   const sessionWarning =
-    hasSession && !sessionOk
+    !addMode && hasSession && !sessionOk
       ? '<div class="notice warn">STRING_SESSION فعلی نامعتبر به نظر می‌رسد؛ یک نشست تازه بساز.</div>'
       : '';
+  const pageTitle = addMode ? 'افزودن اکانت جدید — reza-selfbot' : 'ورود امن — reza-selfbot';
+  const brandTitle = addMode ? 'افزودن اکانت به reza-selfbot' : 'ورود امن reza-selfbot';
+  const brandSub = addMode
+    ? 'ساخت STRING_SESSION برای اکانت بعدی — نشست فعلی ربات دست‌نخورده می‌ماند'
+    : 'راه‌اندازی اولیه روی Railway — بدون نیاز به ترمینال';
+  const introNote = addMode
+    ? 'این صفحه برای ساخت نشست یک <b>اکانت دیگر</b> است و نشست فعلی ربات را عوض نمی‌کند. بعد از ورود، مقدار ساخته‌شده را در <code>STRING_SESSION_2</code> (یا شمارهٔ بعدی) بگذار.'
+    : 'این صفحه فقط تا وقتی <code>API_ID</code>، <code>API_HASH</code> و <code>STRING_SESSION</code> کامل نشده فعال است و بعد از راه‌اندازی خودکار غیرفعال (۴۰۴) می‌شود.';
+  const instructionsHtml = addMode
+    ? `<ol class="instructions">
+        <li>در Railway وارد پروژه شو → تب <b>Variables</b>.</li>
+        <li>یک متغیر جدید با نام <code>STRING_SESSION_2</code> (یا شمارهٔ بعدی: <code>STRING_SESSION_3</code> تا <code>STRING_SESSION_20</code>) بساز و مقدار بالا را در آن بگذار؛ بعد <b>Redeploy</b> بزن.</li>
+        <li>مقدار <code>STRING_SESSION</code> اصلی را <b>عوض نکن</b>. بعد از اتمام می‌توانی <code>ENABLE_LOGIN</code> را <code>false</code> کنی تا این صفحه دوباره ۴۰۴ شود.</li>
+      </ol>`
+    : `<ol class="instructions">
+        <li>در Railway وارد پروژه شو → تب <b>Variables</b>.</li>
+        <li>مقدار <code>API_ID</code>، <code>API_HASH</code> و <code>STRING_SESSION</code> (مقدار بالا) را بگذار یا به‌روز کن؛ بعد <b>Redeploy</b> بزن.</li>
+        <li>بعد از راه‌اندازی، این صفحهٔ ورود خودکار غیرفعال (۴۰۴) می‌شود.</li>
+      </ol>`;
 
   return `<!doctype html>
 <html lang="fa" dir="rtl">
@@ -317,7 +341,7 @@ function renderLoginPage({ apiId = '', hasApiHash = false, hasSession = false, s
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="robots" content="noindex, nofollow">
-<title>ورود امن — reza-selfbot</title>
+<title>${pageTitle}</title>
 <style>
   :root {
     color-scheme: dark;
@@ -496,15 +520,15 @@ function renderLoginPage({ apiId = '', hasApiHash = false, hasSession = false, s
       <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1.4" fill="currentColor" stroke="none"/></svg>
     </div>
     <div>
-      <h1>ورود امن reza-selfbot</h1>
-      <p class="sub">راه‌اندازی اولیه روی Railway — بدون نیاز به ترمینال</p>
+      <h1>${brandTitle}</h1>
+      <p class="sub">${brandSub}</p>
     </div>
   </div>
 
   <div class="card">
     <div class="step-label" id="stepLabel">مرحله ۱ از ۳ — دریافت کد</div>
     <div class="error" id="errorBox" hidden role="alert"></div>
-    <div class="notice" id="introNote">این صفحه فقط تا وقتی <code>API_ID</code>، <code>API_HASH</code> و <code>STRING_SESSION</code> کامل نشده فعال است و بعد از راه‌اندازی خودکار غیرفعال (۴۰۴) می‌شود.</div>
+    <div class="notice" id="introNote">${introNote}</div>
     ${sessionWarning}
 
     <form id="step1" autocomplete="off" novalidate>
@@ -552,11 +576,7 @@ function renderLoginPage({ apiId = '', hasApiHash = false, hasSession = false, s
       <div class="user" id="successUser"></div>
       <pre class="session-box" id="sessionBox" dir="ltr"></pre>
       <button class="primary" id="copyBtn" type="button">کپی STRING_SESSION</button>
-      <ol class="instructions">
-        <li>در Railway وارد پروژه شو → تب <b>Variables</b>.</li>
-        <li>مقدار <code>API_ID</code>، <code>API_HASH</code> و <code>STRING_SESSION</code> (مقدار بالا) را بگذار یا به‌روز کن؛ بعد <b>Redeploy</b> بزن.</li>
-        <li>بعد از راه‌اندازی، این صفحهٔ ورود خودکار غیرفعال (۴۰۴) می‌شود.</li>
-      </ol>
+      ${instructionsHtml}
       <div class="notice warn" style="margin-top:14px">این رشته مثل رمز عبور حساب تلگرام است؛ آن را در چت، اسکرین‌شات یا جای عمومی نگذار.</div>
     </div>
   </div>
@@ -751,6 +771,7 @@ function createWebLogin(options = {}) {
   const env = options.env || process.env;
   const log = options.logger || defaultLogger;
   const isSetupActive = options.isSetupActive || (() => true);
+  const isLoginEnabled = options.isLoginEnabled || (() => false);
   const ttlMs = options.pendingTtlMs || DEFAULTS.pendingTtlMs;
   const maxBodyBytes = options.maxBodyBytes || DEFAULTS.maxBodyBytes;
   const maxPending = options.maxPending || DEFAULTS.maxPending;
@@ -1101,16 +1122,20 @@ function createWebLogin(options = {}) {
    */
   async function handle(req, res, urlPath) {
     const method = String(req.method || 'GET').toUpperCase();
-    const active = Boolean(isSetupActive());
+    const setupActive = Boolean(isSetupActive());
+    const loginOpen = setupActive || Boolean(isLoginEnabled());
 
-    if (active) {
-      if ((method === 'GET' || method === 'HEAD') && (urlPath === '/' || urlPath === '/login' || urlPath === '/login/')) {
+    if (loginOpen) {
+      const isPagePath =
+        urlPath === '/login' || urlPath === '/login/' || (setupActive && urlPath === '/');
+      if ((method === 'GET' || method === 'HEAD') && isPagePath) {
         const rawSession = String(env.STRING_SESSION || '').trim();
         const html = renderLoginPage({
           apiId: envApiId() ? String(envApiId()) : '',
           hasApiHash: Boolean(envApiHash()),
           hasSession: Boolean(rawSession),
           sessionOk: isSessionFormatValid(rawSession),
+          mode: setupActive ? 'setup' : 'add',
         });
         sendHtml(res, html, method === 'HEAD');
         return true;
@@ -1137,7 +1162,7 @@ function createWebLogin(options = {}) {
       return false;
     }
 
-    // Setup finished: the login page and its API are fully disabled.
+    // Login closed (connected, ENABLE_LOGIN not set): page and API are 404.
     if (urlPath === '/login' || urlPath === '/login/' || urlPath.startsWith('/api/login/')) {
       sendJson(res, 404, { status: 'error', message: 'not found' });
       return true;

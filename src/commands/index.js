@@ -17,6 +17,7 @@ const autoreplyModule = require('./autoreply');
 const cleandeletedCommand = require('./cleandeleted');
 const watchModule = require('./watch');
 const stopCommand = require('./stop');
+const accCommand = require('./acc');
 
 const allCommands = [
   helpCommand,
@@ -30,9 +31,10 @@ const allCommands = [
   saveCommand,
   autoreplyModule.command,
   ...watchModule.commands,
+  accCommand,
 ];
 
-function registerCommands(client, config, { ownerId } = {}) {
+function registerCommands(client, config, { ownerId, pool } = {}) {
   const registry = new Map(allCommands.map((command) => [command.name, command]));
   const recentMessageIds = new Set();
   let busy = false;
@@ -96,6 +98,8 @@ function registerCommands(client, config, { ownerId } = {}) {
           args: parsed.args,
           raw: parsed.raw,
           reply,
+          ownerId,
+          pool,
         });
       } finally {
         if (command.longRunning) busy = false;
