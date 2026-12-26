@@ -5,7 +5,7 @@
 const CLEAN_MODES = Object.freeze(['dry', 'del', 'block']);
 const LEAVE_MODES = Object.freeze(['dry', 'run']);
 const MUTE_TARGETS = Object.freeze(['bots', 'channels', 'dry']);
-const ACC_SUBCOMMANDS = Object.freeze(['list', 'join', 'leave', 'start', 'ping', 'stats']);
+const ACC_SUBCOMMANDS = Object.freeze(['list', 'join', 'leave', 'start', 'phone', 'ping', 'stats']);
 
 const TELEGRAM_HOSTS = 't\\.me|telegram\\.me|telegram\\.dog';
 const TG_USERNAME_RE = /^[a-zA-Z][a-zA-Z0-9_]{2,31}$/;
@@ -272,6 +272,7 @@ function parseBotTarget(raw) {
  *   .acc start @SomeBot ref123
  *   .acc 2 start @SomeBot ref123
  *   .acc start https://t.me/SomeBot?start=ref123
+ *   .acc phone @SomeBot     .acc phone https://t.me/SomeBot 1,2
  *   .acc all ping        .acc 2 stats        .acc ping 2
  */
 function parseAccArgs(args = []) {
@@ -280,7 +281,7 @@ function parseAccArgs(args = []) {
     .filter(Boolean);
 
   if (tokens.length === 0) {
-    return { ok: false, error: 'زیردستور را بنویس: list | join | leave | start | ping | stats' };
+    return { ok: false, error: 'زیردستور را بنویس: list | join | leave | start | phone | ping | stats' };
   }
 
   let targets = null;
@@ -350,6 +351,30 @@ function parseAccArgs(args = []) {
       targets: targets || ALL_TARGETS(),
       bot: { kind: parsedBot.kind, value: parsedBot.value },
       startParam,
+    };
+  }
+
+  if (sub === 'phone') {
+    if (tokens.length === 0) {
+      return { ok: false, error: 'آیدی یا لینک ربات را بنویس؛ مثال: .acc phone @SomeBot' };
+    }
+    const parsedBot = parseBotTarget(tokens.shift());
+    if (!parsedBot.ok) return parsedBot;
+
+    let finalTargets = targets || ALL_TARGETS();
+    if (tokens.length > 0) {
+      if (targets) return { ok: false, error: 'هدف اکانت‌ها را دو بار مشخص کردی.' };
+      const trailing = parseTargetSpec(tokens.shift());
+      if (!trailing.ok) return { ok: false, error: trailing.error };
+      finalTargets = cleanTargets(trailing);
+    }
+    if (tokens.length > 0) return { ok: false, error: `آرگومان اضافه: ${tokens.join(' ')}` };
+
+    return {
+      ok: true,
+      sub: 'phone',
+      targets: finalTargets,
+      bot: { kind: parsedBot.kind, value: parsedBot.value },
     };
   }
 

@@ -11,6 +11,7 @@ const assert = require('node:assert/strict');
 const configModule = require('../src/config');
 const args = require('../src/lib/args');
 const { selectTargetAccounts } = require('../src/lib/clients');
+const { formatPhoneNumber } = require('../src/commands/acc')._internals;
 
 let passed = 0;
 const failures = [];
@@ -418,6 +419,45 @@ test('parses .acc start with FULL bot links (?start= extracted automatically)', 
   });
 });
 
+test('parses .acc phone with @bot, full URL, single index, all and trailing target list', () => {
+  assert.deepEqual(args.parseAccArgs(['phone', '@SomeBot']), {
+    ok: true,
+    sub: 'phone',
+    targets: ALL,
+    bot: { kind: 'username', value: 'SomeBot' },
+  });
+  assert.deepEqual(args.parseAccArgs(['phone', 'https://t.me/SomeBot']), {
+    ok: true,
+    sub: 'phone',
+    targets: ALL,
+    bot: { kind: 'username', value: 'SomeBot' },
+  });
+  assert.deepEqual(args.parseAccArgs(['2', 'phone', '@SomeBot']), {
+    ok: true,
+    sub: 'phone',
+    targets: only(2),
+    bot: { kind: 'username', value: 'SomeBot' },
+  });
+  assert.deepEqual(args.parseAccArgs(['all', 'phone', '@SomeBot']), {
+    ok: true,
+    sub: 'phone',
+    targets: ALL,
+    bot: { kind: 'username', value: 'SomeBot' },
+  });
+  assert.deepEqual(args.parseAccArgs(['phone', '@SomeBot', '1,2']), {
+    ok: true,
+    sub: 'phone',
+    targets: only(1, 2),
+    bot: { kind: 'username', value: 'SomeBot' },
+  });
+  assert.deepEqual(args.parseAccArgs(['phone', 't.me/SomeBot?start=ref123']), {
+    ok: true,
+    sub: 'phone',
+    targets: ALL,
+    bot: { kind: 'username', value: 'SomeBot' },
+  });
+});
+
 test('parses .acc ping and .acc stats with targets in both positions', () => {
   assert.deepEqual(args.parseAccArgs(['2', 'ping']), { ok: true, sub: 'ping', targets: only(2) });
   assert.deepEqual(args.parseAccArgs(['ping', '2']), { ok: true, sub: 'ping', targets: only(2) });
@@ -441,6 +481,23 @@ test('rejects invalid .acc invocations', () => {
   assert.equal(args.parseAccArgs(['start', 'https://t.me/+AbC123xyz']).ok, false);
   assert.equal(args.parseAccArgs(['start', 'https://t.me/SomeBot?start=ref123', 'other']).ok, false);
   assert.equal(args.parseAccArgs(['start', '@SomeBot', 'ref', 'extra']).ok, false);
+  assert.equal(args.parseAccArgs(['phone']).ok, false);
+  assert.equal(args.parseAccArgs(['phone', 't.me/+AbC123xyz']).ok, false);
+  assert.equal(args.parseAccArgs(['2', 'phone', '@SomeBot', '3']).ok, false);
+  assert.equal(args.parseAccArgs(['phone', '@SomeBot', '1,2', 'extra']).ok, false);
+});
+
+// ---------------------------------------------------------------------------
+// Phone formatting (used by .acc phone contact media)
+// ---------------------------------------------------------------------------
+
+section('.acc phone contact formatting');
+
+test('formatPhoneNumber normalizes raw digits and spaced numbers to +E.164', () => {
+  assert.equal(formatPhoneNumber('989114902134'), '+989114902134');
+  assert.equal(formatPhoneNumber('+98 911 490 2134'), '+989114902134');
+  assert.equal(formatPhoneNumber('  '), '');
+  assert.equal(formatPhoneNumber('abc'), '');
 });
 
 // ---------------------------------------------------------------------------

@@ -129,6 +129,7 @@ npm start
 | `.acc join <@channel\|لینک> [all\|1,2..]` | عضویت همهٔ اکانت‌ها (یا شماره‌های مشخص) در کانال/گروه؛ مقصد می‌تواند `@channel`، `https://t.me/channel`، `https://t.me/+INVITE` یا `t.me/joinchat/HASH` باشد |
 | `.acc leave <@channel\|لینک> [all\|1,2..]` | خروج اکانت‌ها از کانال/گروه (اگر از قبل عضو نبودند، `ℹ️ از قبل عضو نبود`) |
 | `.acc start <@bot\|لینک ربات> [کد]` | استارت ربات روی اکانت‌ها (با کد رفرال)؛ لینک کامل مثل `https://t.me/SomeBot?start=ref123` هم قبول است و کد `start` خودکار از لینک خوانده می‌شود |
+| `.acc phone <@bot\|لینک ربات> [all\|1,2..]` | ارسال شمارهٔ تلفنِ خودِ اکانت به ربات (مخاطب/contact) — وقتی ربات دکمهٔ «ارسال شماره تلفن» را نشان می‌دهد؛ روی هر اکانت شمارهٔ همان اکانت ارسال می‌شود و جدا از `.acc start` است (هیچ‌وقت خودکار ارسال نمی‌شود) |
 | `.acc <1\|2..\|all> ping` | تست اتصال و تأخیر اکانت(ها) |
 | `.acc <1\|2..\|all> stats` | آمار فشردهٔ گفتگوهای اکانت(ها) |
 
@@ -156,11 +157,15 @@ npm start
 .acc start @SomeBot ref123
 .acc start https://t.me/SomeBot?start=ref123
 .acc 2 start @SomeBot ref123
+.acc phone @SomeBot
+.acc 2 phone @SomeBot
+.acc all phone https://t.me/SomeBot
+.acc phone @SomeBot 1,2
 .acc all ping
 .acc 2 stats
 ```
 
-> در `.acc` می‌توانی شمارهٔ اکانت‌ها را قبل از زیردستور بنویسی (`.acc 2 join @channel`، `.acc all start @SomeBot ref123`) یا برای `join/leave/ping/stats` بعد از آن (`.acc join @channel 2`). `all` یعنی همهٔ اکانت‌های متصل. اگر اکانتی در دسترس نباشد، با علتش (`❌ خطا`) گزارش می‌شود و بقیه ادامه می‌دهند.
+> در `.acc` می‌توانی شمارهٔ اکانت‌ها را قبل از زیردستور بنویسی (`.acc 2 join @channel`، `.acc all start @SomeBot ref123`) یا برای `join/leave/phone/ping/stats` بعد از آن (`.acc join @channel 2`). `all` یعنی همهٔ اکانت‌های متصل. اگر اکانتی در دسترس نباشد، با علتش (`❌ خطا`) گزارش می‌شود و بقیه ادامه می‌دهند.
 
 ### 🛡 فیلترهای امنیتی (همیشه فعال)
 - **چت شخصی انسان‌ها**: فقط کاربرانی که `bot === true` باشند هدف هستند؛ چت شخصی انسان هرگز.
@@ -224,7 +229,7 @@ reza-selfbot/
 │  ├─ logger.js
 │  ├─ commands/           # help, ping, stats, cleanbots, leavechannels, muteall, save, acc
 │  └─ lib/                # filters (امنیت), args, flood, batch, dialogs, format, ui, clients (چنداکانتی)
-├─ tests/                 # filters.test.js (۴۲ تست) + acc.test.js (۲۲ تست)
+├─ tests/                 # filters.test.js (۴۲ تست) + acc.test.js (۲۴ تست)
 ├─ .env.example
 └─ .gitignore
 ```

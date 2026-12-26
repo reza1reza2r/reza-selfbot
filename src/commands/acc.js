@@ -9,6 +9,7 @@
  *   .acc join <@channel|link> [target]
  *   .acc leave <@channel|link> [target]
  *   .acc start <@bot|full bot link> [startParam]
+ *   .acc phone <@bot|full bot link> [target]
  *   .acc <target> ping | stats
  *
  * Every account action is isolated: FloodWait is handled per account (via
@@ -113,6 +114,15 @@ function randomLong() {
   return BigInt('0x' + crypto.randomBytes(8).toString('hex'));
 }
 
+/** Normalize a Telegram phone (e.g. "98911..." or "+98 911...") to "+98911...". */
+function formatPhoneNumber(raw) {
+  const text = String(raw === undefined || raw === null ? '' : raw).trim();
+  if (!text) return '';
+  const digits = text.replace(/[^\d]/g, '');
+  if (digits.length < 5) return '';
+  return `+${digits}`;
+}
+
 // ---------------------------------------------------------------------------
 // Per-account actions (throw on real errors so withFloodWait can retry them)
 // ---------------------------------------------------------------------------
@@ -213,6 +223,41 @@ async function pingForAccount(account) {
   return { kind: 'ok', text: `🏓 ${Date.now() - startedAt} ms` };
 }
 
+async function phoneForAccount(account, botUsername) {
+  const { client } = account;
+  let me = account.me || null;
+  if (!me || !me.phone) {
+    const fresh = await client.getMe();
+    if (fresh) {
+      me = fresh;
+      account.me = fresh;
+    }
+  }
+  const phoneNumber = formatPhoneNumber(me && me.phone);
+  if (!phoneNumber) return errorText('شماره تلفن این اکانت در دسترس نیست');
+
+  const bot = await client.getEntity(botUsername);
+  if (!bot || bot.className !== 'User' || bot.bot !== true) {
+    return errorText('این یوزرنیم مربوط به یک ربات نیست');
+  }
+
+  const peer = await client.getInputEntity(botUsername);
+  await client.invoke(
+    new Api.messages.SendMedia({
+      peer,
+      media: new Api.InputMediaContact({
+        phoneNumber,
+        firstName: me.firstName || 'User',
+        lastName: me.lastName || '',
+        vcard: '',
+      }),
+      message: '',
+      randomId: randomLong(),
+    }),
+  );
+  return { kind: 'ok', text: '✅ شماره ارسال شد' };
+}
+
 async function statsForAccount(account) {
   const dialogs = await fetchAllDialogs(account.client);
   let bots = 0;
@@ -242,6 +287,8 @@ function buildAction(parsed) {
       return (account) => leaveForAccount(account, parsed.target);
     case 'start':
       return (account) => startForAccount(account, parsed.bot.value, parsed.startParam);
+    case 'phone':
+      return (account) => phoneForAccount(account, parsed.bot.value);
     case 'ping':
       return (account) => pingForAccount(account);
     case 'stats':
@@ -292,6 +339,8 @@ function actionTitle(parsed) {
       return `خروج از ${targetLabel(parsed.target)}`;
     case 'start':
       return `استارت ربات @${parsed.bot.value}${parsed.startParam ? ` (کد: ${parsed.startParam})` : ''}`;
+    case 'phone':
+      return `ارسال شمارهٔ تلفن به ربات @${parsed.bot.value}`;
     case 'ping':
       return 'تست اتصال اکانت‌ها';
     case 'stats':
@@ -335,6 +384,7 @@ function renderAccountList(pool, p) {
   lines.push(
     `<code>${escapeHtml(p)}acc start @SomeBot ref123</code> · <code>${escapeHtml(p)}acc all ping</code>`,
   );
+  lines.push(`<code>${escapeHtml(p)}acc phone @SomeBot</code> — ارسال شمارهٔ تلفن به ربات`);
   return lines.join('\n');
 }
 
@@ -367,6 +417,7 @@ function usageText(p) {
     `<code>${p}acc join &lt;@channel|لینک&gt; [all|1,2]</code> — عضویت در کانال/گروه`,
     `<code>${p}acc leave &lt;@channel|لینک&gt; [all|1,2]</code> — خروج از کانال/گروه`,
     `<code>${p}acc start &lt;@bot|لینک ربات&gt; [کد]</code> — استارت ربات (کد رفرال)`,
+    `<code>${p}acc phone &lt;@bot|لینک ربات&gt; [all|1,2]</code> — ارسال شمارهٔ تلفن اکانت به ربات (دکمهٔ «ارسال شماره تلفن»)`,
     `<code>${p}acc &lt;1|2|all&gt; ping</code> / <code>${p}acc &lt;1|2|all&gt; stats</code>`,
     '',
     'مثال‌ها:',
@@ -374,12 +425,13 @@ function usageText(p) {
     `<code>${p}acc join https://t.me/+AbC123</code> · <code>${p}acc leave @channel</code>`,
     `<code>${p}acc start @SomeBot ref123</code>`,
     `<code>${p}acc start https://t.me/SomeBot?start=ref123</code>`,
+    `<code>${p}acc phone @SomeBot</code> · <code>${p}acc 2 phone @SomeBot</code>`,
   ].join('\n');
 }
 
 const accCommand = {
   name: 'acc',
-  description: 'کنترل چند اکانت: list | join | leave | start | ping | stats',
+  description: 'کنترل چند اکانت: list | join | leave | start | phone | ping | stats',
   longRunning: true,
 
   async run(ctx) {
@@ -476,4 +528,5 @@ module.exports._internals = {
   telegramErrorName,
   describeError,
   renderAccountList,
+  formatPhoneNumber,
 };
